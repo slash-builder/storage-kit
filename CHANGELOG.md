@@ -8,6 +8,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.2](https://github.com/slash-builder/storage-kit/compare/v0.2.1...v0.2.2) - 2026-12-04
+
+### Fixed
+
+- *(deps)* update aws-smithy-json to 0.62.7 and raise the MSRV to 1.94 ([#11](https://github.com/slash-builder/storage-kit/pull/11))
+
+### Other
+
+- *(deps)* Bump bytes from 1.12.1 to 1.12.2 ([#14](https://github.com/slash-builder/storage-kit/pull/14))
+- *(deps)* Bump slashbuilder-spec-kit from 0.1.0 to 0.1.1 ([#16](https://github.com/slash-builder/storage-kit/pull/16))
+- *(deps)* Bump thiserror from 1.0.69 to 2.0.21 ([#5](https://github.com/slash-builder/storage-kit/pull/5))
+
 ## [0.2.1](https://github.com/slash-builder/storage-kit/compare/v0.2.0...v0.2.1) - 2026-11-26
 
 ### Added
