@@ -56,7 +56,7 @@ cap-std = { version = "3", optional = true }
 # follow a final symlink. Without it the "refuse any symlink" rule would be a lstat-then-open check instead of one atomic
 # open. (The do-not-block-on-a-FIFO flag is not from here: it is a hand-written `O_NONBLOCK` constant in `hostdir.rs`,
 # passed through `cap-std`'s `custom_flags`, because the crate takes no `libc` dependency.)
-cap-fs-ext = { version = "3", optional = true }
+cap-fs-ext = { version = "4", optional = true }
 unicode-normalization = { version = "0.1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
