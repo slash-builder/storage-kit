@@ -65,7 +65,7 @@ unicode-normalization = { version = "0.1", optional = true }
 # and panic on metadata that did not come from an open handle (a directory entry's). The `Option` form lives in this
 # crate's `#[doc(hidden)]` `_WindowsByHandle` trait, which `cap-fs-ext` itself builds on. Already in the dependency tree
 # through `cap-std` (same 3.x release train); adding it here adds no new code, only a direct edge.
-cap-primitives = { version = "3", optional = true }
+cap-primitives = { version = "4", optional = true }
 
 [features]
 default = ["s3", "http", "ns"]
