@@ -190,6 +190,11 @@ pub mod store;
 #[forbid(unsafe_code)]
 pub mod ns;
 
+// D-1 encrypted blocks, partition hierarchy, signed CAS heads, per-secret store and Recovery Card (Wave 2B W2B-3). Additive:
+// not part of the frozen root surface above, and reached only through `storage_kit::d1::...`. Unsafe code is forbidden.
+#[forbid(unsafe_code)]
+pub mod d1;
+
 pub use addressing::{Hash, PartitionId};
 #[cfg(feature = "http")]
 pub use backend::HttpBackend;

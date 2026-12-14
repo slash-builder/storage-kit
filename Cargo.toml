@@ -31,9 +31,18 @@ serde_json = "1.0"
 tokio = { version = "1", features = ["rt", "macros", "io-util", "fs", "sync"] }
 async-trait = "0.1"
 thiserror = "2.0"
-# `partition.json`'s `created_at`: an RFC 3339 UTC timestamp. Only `clock` is enabled; the field is stored as a `String`,
-# not as `chrono::DateTime`, so the `serde` feature is not needed.
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# `partition.json`'s `created_at`: an RFC 3339 UTC timestamp (whole seconds), stored as a `String`. `time` replaced `chrono`
+# (DJ ruling 2A, 2026-12-14); only `std` (for `now_utc`) and `formatting` are enabled.
+time = { version = "0.3", default-features = false, features = ["std", "formatting"] }
+
+# --- D-1 encrypted blocks + signed CAS mutable store (`storage_kit::d1`, additive; spec 2026-12-14) ---
+# `curve25519-dalek` must NEVER resolve below 5.x (RUSTSEC-2026-0620): ed25519-dalek 3 pulls 5.x. For that reason there is
+# no x25519 dependency: device key wrapping is symmetric (per-device wrap secret + K_epoch), see `d1::block`.
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+zeroize = { version = "1", features = ["derive"] }
+getrandom = "0.2"
+base64 = "0.22"
 
 # Cloud transport backends are feature-gated. `default = ["s3", "http"]` below keeps existing consumers unaffected; a
 # local-only consumer sets `default-features = false` to link neither cloud transport, which pulls in no
@@ -75,7 +84,7 @@ s3 = ["dep:aws-sdk-s3", "dep:aws-config", "dep:bytes"]
 http = ["dep:reqwest"]
 # The namespace layer: one path-addressed tree over mounted backends (`HostDir`, `Memory`), with a polling watcher.
 # `--no-default-features --features ns` drops the cloud backends (`s3`, `http`: no aws, reqwest or hyper) but NOT the engine's local
-# dependencies (blake3, zstd, tokio, chrono, ...), which are still unconditional in this package. The `ns` code itself uses none of them
+# dependencies (blake3, zstd, tokio, time, ...), which are still unconditional in this package. The `ns` code itself uses none of them
 # (`tests/ns_independence.rs` enforces that), so gating them behind a `cas` feature later is mechanical. Decision of 2026-11-23: ungated for now.
 ns = ["dep:cap-std", "dep:cap-fs-ext", "dep:unicode-normalization", "dep:cap-primitives"]
 # Exposes `ns::conformance`, the suite a backend author runs against their own `Backend`. Needs `ns`.
