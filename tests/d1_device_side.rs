@@ -85,3 +85,64 @@ fn a_cas_store_for_another_partition_is_refused_by_the_device_side_constructor()
     let store = SecretStore::with_cas_for_tag(st.tag(), cas).unwrap();
     assert_eq!(store.tag(), st.tag());
 }
+
+#[test]
+fn a_device_follows_a_rotation_through_the_public_api_alone() {
+    let (steward, mut st, mut device, w1) = env();
+    let mut other = steward.onboard(&mut st, "device-b");
+    let w2 = writer_key(&steward.realm_id, st.tag(), 2);
+    let mut ob = common::outbox_for(MemoryDurable::new()).unwrap();
+    let unit = common::granted(st.tag());
+    // The steward's store, and the device's: made from the tag, taught the steward's list for epoch 1.
+    let mut steward_store = steward.secret_store_with(&st, &[&w1, &w2]);
+    let mut store = device_store(&st, &device);
+    store
+        .add_writer_list(&steward.list(&st, 1, &[&w1, &w2]))
+        .unwrap();
+    let fr1 = fresh(&st, 1);
+    let (old, _) = store
+        .create(&device, &w1, &mut ob, &unit, "wifi", b"before", &fr1)
+        .unwrap();
+    assert_eq!(steward_store.sync_from(&store).applied, 1);
+
+    // The steward removes the other device: the device's writer key goes from the list, and the partition moves to epoch 2.
+    let (grants, removal) = steward_store
+        .revoke_device(
+            &mut st,
+            &steward.realm,
+            &steward.key,
+            1,
+            "device-b",
+            &[pubkey(&w2)],
+        )
+        .unwrap();
+    assert_eq!((grants.epoch_id, removal.list.epoch), (2, 2));
+    let fr2 = fresh(&st, 2);
+
+    // Until the device has learnt the new list it holds no live list for epoch 2: it neither reads nor writes there.
+    assert_eq!(
+        store
+            .create(&device, &w1, &mut ob, &unit, "bank", b"after", &fr2)
+            .unwrap_err(),
+        D1Error::StaleFloor
+    );
+    // Learn the steward's fact, then the grant: with the list but not the key the device still cannot write ...
+    store.add_writer_list(&removal.list).unwrap();
+    assert!(matches!(
+        store.create(&device, &w1, &mut ob, &unit, "bank", b"after", &fr2),
+        Err(D1Error::KeyMissing(_))
+    ));
+    // ... and with the grant it can, and it still reads what it wrote at epoch 1.
+    let report = device.accept_all(&grants.grants).unwrap();
+    assert_eq!((report.accepted, report.not_for_this_device), (1, 0));
+    assert_eq!(device.granted_gen(st.tag(), 2), Some(0));
+    let (new, _) = store
+        .create(&device, &w1, &mut ob, &unit, "bank", b"after", &fr2)
+        .unwrap();
+    assert_eq!(&*store.get(&device, &new, &fr2).unwrap(), b"after");
+    assert_eq!(&*store.get(&device, &old, &fr2).unwrap(), b"before");
+    // The removed device holds neither the grant nor the key of epoch 2: what the device wrote there is closed to it.
+    assert_eq!(other.accept_all(&grants.grants).unwrap().accepted, 0);
+    let block = store.replication_block(&new).unwrap();
+    assert!(matches!(other.open(&block), Err(D1Error::KeyMissing(_))));
+}
