@@ -35,6 +35,7 @@ pub mod partition;
 pub mod recovery;
 pub mod secrets;
 
+pub mod cert;
 pub mod seal;
 
 pub use block::{D1Block, RealmWrap, WrappedDeviceKey};
@@ -54,4 +55,9 @@ pub use recovery::{
 };
 pub use secrets::SecretStore;
 
+pub use cert::{
+    CertAdded, CertAlert, CertStatus, CertStore, RealmRoot, SharedCertStore, StewardCert,
+    StewardCertRevocation, StewardSigner, REALM_ID_LEN, STEWARD_CERT_LEN,
+    STEWARD_CERT_REVOCATION_LEN,
+};
 pub use seal::{DeviceSealKey, DeviceSealPublic};
