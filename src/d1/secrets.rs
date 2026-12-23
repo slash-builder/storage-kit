@@ -226,6 +226,30 @@ impl SecretStore {
         Ok(Self::over(cas))
     }
 
+    /// An empty store for the partition labelled `tag`, for a device: a device holds a partition's tag (it learns it from
+    /// the epoch grants it accepts, [`DeviceKeyring::latest_epoch_for_tag`]) and has no [`PartitionState`], which only the
+    /// steward holds. The store is as gated as one made with [`SecretStore::new`]: it holds no writer list yet, so nothing
+    /// can be written or read until the steward's lists are added ([`SecretStore::add_writer_list`]); every read and write
+    /// is checked against the floor and the freshness of the caller's [`Freshness`]; and a record, a block or a list for
+    /// another partition is refused. Pass a clone of the replica's [`SharedCertStore`] (for a device,
+    /// [`DeviceKeyring::certificate_handle`]) so that a certificate or a revocation learned by one is known to all.
+    pub fn for_tag(tag: PartitionTag, certs: impl Into<SharedCertStore>) -> Self {
+        Self::over(CasMutableStore::new(tag, certs))
+    }
+
+    /// A store over a CAS store that already holds facts, for a device (see [`SecretStore::for_tag`]). The CAS store must
+    /// serve `tag`: one that serves another partition is [`D1Error::InvalidPartition`], so that what is done to the
+    /// partition labelled `tag` is never done to the records of another.
+    pub fn with_cas_for_tag(tag: &PartitionTag, cas: CasMutableStore) -> D1Result<Self> {
+        if cas.tag() != tag {
+            return Err(D1Error::InvalidPartition(format!(
+                "the CAS store is not for the partition labelled {}",
+                hex::encode(tag.as_bytes())
+            )));
+        }
+        Ok(Self::over(cas))
+    }
+
     fn over(cas: CasMutableStore) -> Self {
         Self {
             cas,
