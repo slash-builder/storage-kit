@@ -93,7 +93,17 @@ jobs:
         with:
           persist-credentials: false
       - name: No internal references, private submodules or agent context in a public repo
+        env:
+          # Names of internal hosts, repositories and tools: an extended regular expression kept in the repository
+          # variable INTERNAL_REFERENCE_PATTERN, so that this public file does not list the names it guards against.
+          INTERNAL_REFERENCE_PATTERN: ${{ vars.INTERNAL_REFERENCE_PATTERN }}
         run: |
           set -eu
           if git ls-files | grep -E '(^|/)(AGENT\.md|CLAUDE\.md|\.gitmodules)$|^\.claude/'; then echo "forbidden file tracked"; exit 1; fi
-          if git grep -n -I -E 'softsurve\.com|192\.168\.[0-9]+\.[0-9]+|\bjbot\b|dlockamy/(vault|agents|skills|context)|lockamy-studios/' -- . ':!deny.toml' ':!.github/workflows/ci.yml'; then echo "internal reference found"; exit 1; fi
+          # Shapes that are internal wherever they appear: addresses in the private ranges.
+          if git grep -n -I -E '(^|[^0-9.])(192\.168|10\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.[0-9]+([^0-9]|$)' -- . ':!deny.toml' ':!Cargo.lock'; then echo "private address found"; exit 1; fi
+          if [ -n "$INTERNAL_REFERENCE_PATTERN" ]; then
+            if git grep -n -I -E "$INTERNAL_REFERENCE_PATTERN" -- . ':!deny.toml'; then echo "internal reference found"; exit 1; fi
+          else
+            echo "::warning::INTERNAL_REFERENCE_PATTERN is not set: only the generic checks ran"
+          fi
