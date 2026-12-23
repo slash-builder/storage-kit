@@ -6,18 +6,6 @@ pub type D1Result<T> = std::result::Result<T, D1Error>;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum D1Error {
-    #[error("revision 0 is not valid")]
-    ZeroRev,
-    #[error("invalid prev_hash for revision {0}")]
-    InvalidPrev(u64),
-    #[error("stale revision {rev} (current is {current})")]
-    StaleRev { rev: u64, current: u64 },
-    #[error("revision gap: got {rev}, expected {expected}")]
-    RevGap { rev: u64, expected: u64 },
-    #[error("writer {0} is not authorized")]
-    UnauthorizedWriter(String),
-    #[error("too many quarantined conflicts for this key")]
-    TooManyConflicts,
     #[error("invalid partition: {0}")]
     InvalidPartition(String),
     #[error("invalid key: {0}")]
