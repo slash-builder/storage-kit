@@ -8,6 +8,50 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - unreleased
+
+Breaking (pre-1.0 minor), in the `d1` module and in the handling of sealed partitions. The design is in
+`docs/d1-key-distribution.md`.
+
+### Added
+
+- *(d1)* Epoch-key distribution. A device holds the epoch keys it was granted and never `K_realm`. The steward grants
+  each device a `K_epoch` as an HPKE-sealed, steward-signed `EpochGrant` (`DeviceSealKey`, `DeviceSealPublic`,
+  `DeviceKeyring`, `RotationGrants`); rotation and revocation grant the new epoch to the remaining devices. Dependency:
+  `hpke` 0.15.3.
+- *(d1)* Steward certificates (`RealmRoot`, `StewardCert`, `StewardCertRevocation`, `CertStore`, `SharedCertStore`): a
+  device pins the realm root's key; the steward's signing key is certified by it, with revocation and no clock.
+- *(d1)* Block format version 4 (`D1Block`): a partition is named by an opaque 16-byte `PartitionTag`, padded with Padme,
+  one key wrap, no device ids.
+- *(d1)* Signed records, writer lists and the head rule (`CasUpdate`, `WriterList`, `CasMutableStore`): per-partition
+  writer keys, admission by the writer list of the record's own epoch, an epoch floor, forks bounded per writer, a head
+  and conflicts that depend only on the facts held, and a reading-side freshness check.
+- *(d1)* `Outbox`: a durable write counter with the signed, unpublished writes, so that a `wseq` is signed once. A device
+  restored from a backup asks the steward for a new writer generation (`RestoreRequest`, `RestoreGrant`, a signed restore
+  ledger, `PartitionState::successor`) and signs nothing until it has one. `DeviceSecrets::record_gen_persisted` records a
+  generation and stores the secrets before they change.
+- *(d1)* `SecretStore` (one block per secret, the name inside the sealed value) and the Recovery Card.
+- *(d1)* `PartitionState::successor` makes the state of a steward that replaces another: it issues nothing until it has
+  loaded the previous restore ledger or been told, after a compromise, that the ledger is lost
+  (`lift_after_compromise`, which starts every device at `POST_COMPROMISE_GENERATION_FLOOR`).
+- *(storage)* `PartitionStore::create_sealed`, `PartitionId::from_tag`, `PartitionStore::bind_sealed_tag`,
+  `PartitionStore::write_sealed_manifest` and `ReplicationTarget`.
+- *(test-support)* A `test-support` feature (not a default feature, not stable API) exposes the record, grant and ledger
+  signers that bypass the outbox and the steward's checks. It belongs under `[dev-dependencies]` only.
+- Tests: a randomised decoder test (`tests/d1_decoder_fuzz.rs`) and head-rule vectors under `tests/vectors`.
+
+### Changed (breaking)
+
+- *(d1)* `D1Block::seal` and `open` take a `KEpoch`. Removed `DeviceWrapSecret`, `DeviceWrapKey`,
+  `derive_device_wrap_key`, `WrappedDeviceKey` and `D1Block::open_with_epoch_key`. Only block version 4 is read.
+- *(d1)* `PartitionState::{enroll, revoke_device, seal}`, `rekey_block`, `ImportedPartition::open` and
+  `SecretStore::{get, put, revoke_device}` take or return the new types. Writes are signed through the outbox.
+- *(storage)* A person or stewardship partition must be sealed. `PartitionStore::create` refuses a sealed spec (use
+  `create_sealed`) and a plaintext person subject (`StorageError::PlaintextRefused`), and an empty subject id
+  (`StorageError::InvalidAddress`), as it does an id of only white space or with a control or format character. `S3Backend::new` and `HttpBackend::new` take a `ReplicationTarget`.
+  `list_manifests` on a sealed partition is an error, and `presigned_put_url` is refused for one.
+- *(deps)* `curve25519-dalek >= 5.1.0` is a direct requirement (RUSTSEC-2026-0620).
+
 ## [0.2.1](https://github.com/slash-builder/storage-kit/compare/v0.2.0...v0.2.1) - 2026-11-26
 
 ### Added

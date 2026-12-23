@@ -46,7 +46,7 @@ frozen.
 | `0.1.x` | 2 | The format-v2 engine (BLAKE3, FastCDC, Zstd packfiles, recursive fragmentation) |
 | `0.2.0` | 3 | Format v3: `Context`/`Address` retired, `create`/`open` split, partition record |
 | `0.2.1` | 3 | Adds the `ns` namespace layer (independent of the engine; format unchanged) |
-| not yet released | 4 | Key-and-encryption seam (in design); would be `0.3.0` |
+| `0.3.0` | 3 | D-1: sealed storage, epoch-key distribution, signed heads, outbox and restore (D-1 block version 4), and the plaintext-person-partition refusal; see `docs/d1-key-distribution.md` |
 
 The minimum supported Rust version (MSRV) is **1.94**. Raising it is a
 minor-version change, noted in the commit title, which release-plz turns into the `CHANGELOG.md` entry.
@@ -204,7 +204,7 @@ content-addressed engine above (a test checks the source).
   a multiply-linked file (`Remove` and `RenameWithinMount` act on the name; no operation
   writes into an existing file; a *read* of a hard-linked file is served, and `stat` reports
   the link count), atomic `Replace` (temp file, fsync, rename, fsync dir).
-  **Linux and macOS** are the targets; **Windows** compiles but is weaker and says so
+  **Linux and macOS** are the targets; **Windows** compiles but gives fewer guarantees and says so
   (`Caps::strict_confinement` is `false`; see `ns::hostdir` for the list).
 - **`Memory`**: an in-memory mount with exact versions, for tests and scratch.
 - **Five verbs**: `walk`, `read`, `stat`, `write` (a closed set of `WriteOp`s, not new
