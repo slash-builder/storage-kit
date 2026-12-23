@@ -8,7 +8,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.3.0] - unreleased
+## [0.3.1](https://github.com/slash-builder/storage-kit/compare/v0.3.0...v0.3.1) - 2026-12-23
+
+Additive: no existing item changes.
+
+### Added
+
+- *(d1)* `SecretStore::for_tag` and `SecretStore::with_cas_for_tag` build a secret store from a partition's tag, for a
+  device, which does not hold the steward's `PartitionState`. The store has the gates of one made with
+  `SecretStore::new`.
+- *(d1)* `CasMutableStore::load_persisted_facts` reloads a replica from the `FactSet` it persisted
+  (`persisted_facts`), checking every fact as live ingestion does and refusing a set over `MAX_PERSISTED_RECORDS`,
+  `MAX_PERSISTED_BLOCK_BYTES` or `MAX_PERSISTED_STEWARD_FACTS`.
+- *(d1)* `storage_kit::d1::ed25519` re-exports `SigningKey`, `VerifyingKey`, `Signature`, `Signer` and `Verifier`.
+
+### Planned
+
+- A cargo feature for the storage engine (packfiles, fragmentation and the backends), on by default, so that a consumer of
+  `d1` alone can drop its dependencies. It changes what `default-features = false` selects, so it comes with 0.4.
+
+## [0.3.0](https://github.com/slash-builder/storage-kit/compare/v0.2.1...v0.3.0) - 2026-12-23
 
 Breaking (pre-1.0 minor), in the `d1` module and in the handling of sealed partitions. The design is in
 `docs/d1-key-distribution.md`.
@@ -206,5 +225,5 @@ written against the root re-exports alone, the frozen surface is incomplete and
 - **v1 (SHA-256) is not read by this crate.** A legacy read path, if one is
   ever needed, is a CLI-level decision in the product above.
 
-[Unreleased]: https://github.com/slash-builder/storage-kit/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/slash-builder/storage-kit/compare/v0.3.1...HEAD
 [0.2.0]: https://github.com/slash-builder/storage-kit/commits/main
