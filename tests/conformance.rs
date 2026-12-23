@@ -43,14 +43,15 @@ fn entropy_bytes(seed: &str, len: usize) -> Vec<u8> {
     out
 }
 
-/// Provision a fresh person partition for `name`. `PartitionStore::open`
+/// Provision a fresh plaintext household partition for `name`. `PartitionStore::open`
 /// no longer creates a partition on first use (spec §3.7), so every case
-/// below that wants a working store must provision one explicitly.
+/// below that wants a working store must provision one explicitly. (A person
+/// partition can no longer be plaintext: `create` refuses it.)
 fn create_person_partition(dir: &std::path::Path, name: &str) -> Result<PartitionStore, String> {
-    let partition_id = PartitionId::for_person(name);
+    let partition_id = PartitionId::for_household(name);
     let spec = PartitionSpec {
         subject: Subject {
-            kind: SubjectKind::Person,
+            kind: SubjectKind::Household,
             id: name.to_string(),
         },
         retention_class: RetentionClass::Standard,
@@ -186,16 +187,7 @@ impl Case for FragmentTreeRoundTrip {
     }
 }
 
-/// Case 7 (T-replacement, condition of the 2026-09-23 rulings) — the
-/// tripwire this case replaces was `tests/conformance.rs:177-193`'s
-/// "every Address is anonymous" assertion, which lost its subject when
-/// `Context`/`Address` were retired from the engine. Deleting a live
-/// enforcement mechanism without a replacement would have been a net loss
-/// of enforcement even though the ruling that removed the types is
-/// correct — both rulings say so explicitly and make the replacement a
-/// condition, not a nice-to-have.
-///
-/// This is the 2026-06 storage lock's own sentence, rendered as a test:
+/// Case 7 (T-replacement) — the dedup rule rendered as a test:
 /// "same bytes, different contexts = same payload deduplicated under one
 /// hash." Two `put`s of identical plaintext into one partition must yield
 /// **exactly one physical entry**, not merely the same returned hash —
@@ -204,7 +196,7 @@ impl Case for FragmentTreeRoundTrip {
 struct DedupIsOnePhysicalEntry;
 impl Case for DedupIsOnePhysicalEntry {
     fn name(&self) -> &str {
-        "storage-kit::same bytes in one partition dedup to exactly one physical entry (2026-06 lock, executable)"
+        "storage-kit::same bytes in one partition dedup to exactly one physical entry (executable)"
     }
     fn run(&self) -> Result<(), String> {
         let dir = tempdir().map_err(|e| e.to_string())?;
@@ -227,7 +219,7 @@ impl Case for DedupIsOnePhysicalEntry {
     }
 }
 
-/// Case 8 (T-A, security review §5.4) — no unauthenticated caller-supplied
+/// Case 8 (T-A) — no unauthenticated caller-supplied
 /// value appears in any cleartext pack/idx header. `content_id` is the sole
 /// caller-influenced field (it is a pure function of the plaintext); every
 /// other field is store-set or mechanical. This is the byte-level half of
@@ -290,11 +282,11 @@ impl Case for NoUnauthenticatedCleartextField {
     }
 }
 
-/// Case 9 (T-B, security review §5.4) — no free-form logical-identity
+/// Case 9 (T-B) — no free-form logical-identity
 /// constructor exists on the public surface, other than `PartitionId`,
 /// whose use is gated by `PartitionStore::create`'s derivation check
 /// against the closed `subject.kind` vocabulary. This is the mechanical
-/// form of the guardrail argument both rulings make: a field minted inline
+/// form of the guardrail argument: a field minted inline
 /// from an arbitrary caller string has no moment at which anyone can be
 /// made to justify a value, so it cannot be guarded — only asked nicely
 /// about. Scans this crate's own `src/` tree so a reintroduced `Context`
@@ -451,8 +443,13 @@ impl Case for PersonHouseholdRetentionSymmetry {
             RetentionClass::Durable,
         ] {
             let dir = tempdir().map_err(|e| e.to_string())?;
-            let person_id = PartitionId::for_person("conformance-symmetry-acct");
-            let household_id = PartitionId::for_household("conformance-symmetry-hid");
+            // Sealed partitions are identified by a tag (a keyed value), never by the unkeyed id of their subject.
+            let tag_id = |name: &str| {
+                let hash = blake3::hash(name.as_bytes());
+                PartitionId::from_bytes(*hash.as_bytes().first_chunk::<16>().expect("32 bytes"))
+            };
+            let person_id = tag_id("conformance-symmetry-acct");
+            let household_id = tag_id("conformance-symmetry-hid");
 
             let person_spec = PartitionSpec {
                 subject: Subject {
@@ -460,7 +457,7 @@ impl Case for PersonHouseholdRetentionSymmetry {
                     id: "conformance-symmetry-acct".to_string(),
                 },
                 retention_class,
-                encryption_mode: EncryptionMode::Plaintext,
+                encryption_mode: EncryptionMode::SealedRequired,
                 label: None,
             };
             let household_spec = PartitionSpec {
@@ -469,12 +466,14 @@ impl Case for PersonHouseholdRetentionSymmetry {
                     id: "conformance-symmetry-hid".to_string(),
                 },
                 retention_class,
-                encryption_mode: EncryptionMode::Plaintext,
+                encryption_mode: EncryptionMode::SealedRequired,
                 label: None,
             };
 
-            let person_result = PartitionStore::create(dir.path(), person_id, person_spec);
-            let household_result = PartitionStore::create(dir.path(), household_id, household_spec);
+            let person_result =
+                PartitionStore::create_sealed(dir.path(), &person_id.as_tag(), person_spec);
+            let household_result =
+                PartitionStore::create_sealed(dir.path(), &household_id.as_tag(), household_spec);
 
             if person_result.is_ok() != household_result.is_ok() {
                 return Err(format!(

@@ -190,7 +190,7 @@ pub mod store;
 #[forbid(unsafe_code)]
 pub mod ns;
 
-// D-1 encrypted blocks, partition hierarchy, signed CAS heads, per-secret store and Recovery Card (Wave 2B W2B-3). Additive:
+// D-1 encrypted blocks, partition hierarchy, signed CAS heads, per-secret store and Recovery Card. Additive:
 // not part of the frozen root surface above, and reached only through `storage_kit::d1::...`. Unsafe code is forbidden.
 #[forbid(unsafe_code)]
 pub mod d1;
@@ -207,7 +207,7 @@ pub use fragment::{
 };
 pub use partition::{
     copy_partition_record, EncryptionMode, LocalBinding, PartitionKey, PartitionRecord,
-    PartitionSpec, RetentionClass, Subject, SubjectKind,
+    PartitionSpec, ReplicationTarget, RetentionClass, Subject, SubjectKind,
 };
 /// Re-exported so external inspectors (e.g. `tests/conformance.rs`, held to
 /// the root-re-exports-only rule above) can reach the on-disk format

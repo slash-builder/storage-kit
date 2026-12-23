@@ -23,6 +23,7 @@
 use crate::addressing::{Hash, PartitionId};
 use crate::backend::AsyncImmutableStore;
 use crate::error::StorageError;
+use crate::partition::ReplicationTarget;
 use crate::store::packfile::{decode, encode, Codec};
 use aws_sdk_s3::presigning::PresigningConfig;
 use bytes::Bytes;
@@ -32,21 +33,24 @@ pub struct S3Backend {
     client: aws_sdk_s3::Client,
     bucket: String,
     key_prefix: String,
-    partition_id: PartitionId,
+    target: ReplicationTarget,
 }
 
 impl S3Backend {
+    /// A backend for the partition `target` names ([`ReplicationTarget`]: checked before it is built, so a plaintext
+    /// partition that must be sealed never gets one). For a **sealed** partition `put` stores only a well-formed D-1 block
+    /// of the partition's tag, and checks it before any request is made; presigned PUT URLs are refused.
     pub fn new(
         client: aws_sdk_s3::Client,
         bucket: impl Into<String>,
         key_prefix: impl Into<String>,
-        partition_id: PartitionId,
+        target: &ReplicationTarget,
     ) -> Self {
         S3Backend {
             client,
             bucket: bucket.into(),
             key_prefix: key_prefix.into(),
-            partition_id,
+            target: *target,
         }
     }
 
@@ -54,7 +58,7 @@ impl S3Backend {
         format!(
             "{}/{}/{}",
             self.key_prefix.trim_end_matches('/'),
-            self.partition_id.to_hex(),
+            self.target.partition_id().to_hex(),
             hash.to_hex()
         )
     }
@@ -66,11 +70,19 @@ impl S3Backend {
     /// client-driven upload flow, prefer generating the URL for a raw
     /// object and let the server-side ingest path (not this backend) do
     /// the codec framing on confirmation.
+    ///
+    /// **Refused on a sealed partition** ([`StorageError::PlaintextRefused`]): the URL lets its holder put any bytes at the
+    /// key without the block check [`S3Backend::put`] makes, so nothing a sealed partition holds may arrive that way.
     pub async fn presigned_put_url(
         &self,
         hash: &Hash,
         expires_in: Duration,
     ) -> Result<String, StorageError> {
+        if self.target.is_sealed() {
+            return Err(StorageError::PlaintextRefused(
+                "a presigned PUT is refused for a sealed partition: its uploads are checked block by block".into(),
+            ));
+        }
         let presigned = self
             .client
             .put_object()
@@ -142,6 +154,8 @@ impl AsyncImmutableStore for S3Backend {
     }
 
     async fn put(&self, data: &[u8]) -> Result<Hash, StorageError> {
+        // Before any request: a sealed partition takes only a block of its tag.
+        self.target.check_payload(data)?;
         let hash = Hash::of(data);
         if self.has(&hash).await.unwrap_or(false) {
             return Ok(hash); // dedup: skip a redundant PUT
@@ -186,6 +200,6 @@ impl AsyncImmutableStore for S3Backend {
     }
 
     fn partition_id(&self) -> PartitionId {
-        self.partition_id
+        self.target.partition_id()
     }
 }
