@@ -48,11 +48,13 @@ pub mod grant;
 pub mod head;
 pub mod keys;
 pub mod mutable;
+pub mod outbox;
 pub mod pad;
 pub mod partition;
 pub mod recovery;
 pub mod restore;
 pub mod seal;
+pub mod secrets;
 pub mod writer;
 pub mod writer_list;
 
@@ -86,6 +88,10 @@ pub use keys::{
     DeviceRoot, KDek, KEpoch, KRealm, PartitionTag, RealmWrapKey, PARTITION_TAG_LEN,
 };
 pub use mutable::{CasUpdate, CAS_RECORD_MAX_LEN, CAS_RECORD_MIN_LEN, KEY_ID_LEN, MAX_PARENTS};
+pub use outbox::{
+    Draft, Durable, FileDurable, MemoryDurable, Outbox, SignedWrite, MAX_COUNTERS, MAX_DRAFTS,
+    MAX_DRAFT_BYTES, MAX_DRAFT_VALUE, MAX_RESTORES, MAX_UNPUBLISHED, MAX_UNPUBLISHED_BYTES,
+};
 pub use partition::{
     export_partition_bundle, import_partition_bundle, rekey_block, BundleKey, ImportedPartition,
     PartitionBundle, PartitionKind, PartitionState, RotationGrants, MAX_ANSWERED_NONCES,
@@ -100,6 +106,9 @@ pub use restore::{
     RESTORE_NONCE_LEN,
 };
 pub use seal::{DeviceSealKey, DeviceSealPublic};
+pub use secrets::{
+    Freshness, IndexReport, Secret, SecretId, SecretStore, UploadReport, MAX_SECRET_NAME_LEN,
+};
 pub use writer::{derive_writer_key, WriterKey, WriterKeyRegistration, WRITER_REGISTRATION_LEN};
 pub use writer_list::{
     ListStanding, WriterList, MAX_LIST_WRITERS, WRITER_LIST_MAX_LEN, WRITER_LIST_MIN_LEN,
