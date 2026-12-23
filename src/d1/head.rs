@@ -121,6 +121,14 @@ pub const MAX_AGE_AWAY_SECS: u64 = 24 * 60 * 60;
 /// How old the newest ledger floor may be before a reader at home fails closed, in seconds (7 days).
 pub const MAX_AGE_HOME_SECS: u64 = 7 * 24 * 60 * 60;
 
+/// The most records [`CasMutableStore::load_persisted_facts`] takes in one set (2^18).
+pub const MAX_PERSISTED_RECORDS: usize = 1 << 18;
+/// The most bytes of blocks [`CasMutableStore::load_persisted_facts`] takes in one set (256 MiB).
+pub const MAX_PERSISTED_BLOCK_BYTES: usize = 1 << 28;
+/// The most certificates, the most revocations and the most writer lists [`CasMutableStore::load_persisted_facts`] takes
+/// in one set, each (2^14).
+pub const MAX_PERSISTED_STEWARD_FACTS: usize = 1 << 14;
+
 /// The numbers of the rule that are scaled down in small test universes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Limits {
@@ -297,9 +305,10 @@ pub struct SyncReport {
 
 /// Everything a replica holds, in an order that rebuilds it: what to persist, and what a peer is offered.
 ///
-/// A fact set reaches a replica as a peer's offer ([`CasMutableStore::sync_from`]), never as a bare set of facts from
-/// outside the crate: loading one keeps every record that waits, without a bound, so it is for the replica's own persisted
-/// facts only (the method that does it is crate-private).
+/// A fact set from a peer reaches a replica as the peer's offer ([`CasMutableStore::sync_from`]). A replica's own
+/// persisted facts ([`CasMutableStore::persisted_facts`]) come back with [`CasMutableStore::load_persisted_facts`], which
+/// checks every fact as live ingestion does and refuses a set larger than the bounds below. The method that keeps every
+/// record that waits, without a bound, stays crate-private:
 ///
 /// ```compile_fail,E0624
 /// use storage_kit::d1::*;
@@ -1766,11 +1775,75 @@ impl CasMutableStore {
         self.import(peer.offered_facts(), false)
     }
 
+    /// Load the facts this replica persisted ([`CasMutableStore::persisted_facts`]) into this store, for a restart. The
+    /// facts are taken in as live ingestion takes them: certificates, revocations and lists are checked against the pinned
+    /// root, every record must parse and carry a valid signature and be for this partition, every block must hash to its
+    /// address and be for this partition, and the stored set, the floor, the heads and the conflicts are computed from the
+    /// facts alone. Loading the set a store persisted into an empty store with the same tag gives the same stored set (and
+    /// the records that a certificate's revocation took out of it are out of it again). A fact that does not pass is
+    /// reported in the [`SyncReport`] and not held, and a record that waits for a fact the set does not hold is kept as
+    /// unadmitted, as it was.
+    ///
+    /// The set is **bounded**: more than [`MAX_PERSISTED_RECORDS`] records, [`MAX_PERSISTED_BLOCK_BYTES`] bytes of blocks, or
+    /// [`MAX_PERSISTED_STEWARD_FACTS`] certificates, revocations or lists is [`D1Error::TooLarge`], and nothing is loaded.
+    /// Facts that came from the network are offered through [`CasMutableStore::sync_from`] instead: it keeps no record that
+    /// waits.
+    ///
+    /// **A rollback of the persisted storage is a rollback of the replica.** The facts are signed, and each is checked, but
+    /// nothing in a set says that it is the latest one: an older, validly signed set loads, and the facts it lacks (a
+    /// revocation, a newer writer list, later records) are lacking until the next sync brings them. The freshness rule still
+    /// holds meanwhile: a replica that lacks the newer lists has an older floor, and reads and writes with a newer ledger
+    /// floor fail closed ([`D1Error::StaleFloor`]). Keep the persisted set where the device's other protected state is.
+    pub fn load_persisted_facts(&mut self, facts: FactSet) -> D1Result<SyncReport> {
+        self.load_persisted_facts_within(
+            facts,
+            MAX_PERSISTED_RECORDS,
+            MAX_PERSISTED_BLOCK_BYTES,
+            MAX_PERSISTED_STEWARD_FACTS,
+        )
+    }
+
+    /// [`CasMutableStore::load_persisted_facts`] with the bounds as arguments, so that the checks can be tested with a few
+    /// bytes.
+    pub(crate) fn load_persisted_facts_within(
+        &mut self,
+        facts: FactSet,
+        max_records: usize,
+        max_block_bytes: usize,
+        max_steward_facts: usize,
+    ) -> D1Result<SyncReport> {
+        let too_large = |what: &str, n: usize, max: usize| {
+            Err(D1Error::TooLarge(format!(
+                "{n} {what} in a set of persisted facts (at most {max})"
+            )))
+        };
+        if facts.records.len() > max_records {
+            return too_large("records", facts.records.len(), max_records);
+        }
+        for (what, n) in [
+            ("certificates", facts.certificates.len()),
+            ("revocations", facts.revocations.len()),
+            ("writer lists", facts.lists.len()),
+        ] {
+            if n > max_steward_facts {
+                return too_large(what, n, max_steward_facts);
+            }
+        }
+        let bytes = facts
+            .blocks
+            .iter()
+            .fold(0usize, |t, (_, b)| t.saturating_add(b.len()));
+        if bytes > max_block_bytes {
+            return too_large("bytes of blocks", bytes, max_block_bytes);
+        }
+        Ok(self.import_facts(facts))
+    }
+
     /// As [`CasMutableStore::sync_from`], for the facts this replica persisted itself
     /// ([`CasMutableStore::persisted_facts`]): the rebuilt store has the same stored set, and the records that were
     /// unadmitted are unadmitted again. **Not for facts that came from the network**: a record that waits is kept as
-    /// unadmitted without a bound, and the buffer's bound does not apply. It is crate-private for that reason.
-    #[cfg_attr(not(test), allow(dead_code))] // the persistence layer of a later commit loads with it; tests do now
+    /// unadmitted without a bound, and the buffer's bound does not apply. It is crate-private for that reason; the public
+    /// way in is [`CasMutableStore::load_persisted_facts`], which bounds the set first.
     pub(crate) fn import_facts(&mut self, facts: FactSet) -> SyncReport {
         self.import(facts, true)
     }

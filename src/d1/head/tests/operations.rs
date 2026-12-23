@@ -6,8 +6,8 @@ use super::scenarios;
 use super::support::{anti_entropy, offer, Fact, World, F};
 use crate::d1::error::D1Error;
 use crate::d1::head::{
-    ApplyOutcome, CasMutableStore, Dependency, EpochFloor, HeadStatus, InvalidReason, Limits,
-    ListAdded, ReadStatus, Rule, Verdict, WriterView, MAX_AGE_AWAY_SECS, MAX_AGE_HOME_SECS,
+    ApplyOutcome, CasMutableStore, Dependency, EpochFloor, FactSet, HeadStatus, InvalidReason,
+    Limits, ListAdded, ReadStatus, Rule, Verdict, WriterView, MAX_AGE_AWAY_SECS, MAX_AGE_HOME_SECS,
 };
 use crate::d1::mutable::CasUpdate;
 
@@ -2064,6 +2064,79 @@ fn a_peer_that_lacks_a_block_or_a_list_can_still_be_synced_later_and_invalid_rec
     let rep = fresh.import_facts(facts);
     assert_eq!(rep.invalid, vec![(b.hash, InvalidReason::Rev)]);
     assert_eq!(fresh.stored(&w.key_id).count(), 2);
+}
+
+// ---- loading persisted facts: the bounds -------------------------------------------------------------------------
+
+#[test]
+fn loading_persisted_facts_checks_each_bound_at_its_edge_and_loads_nothing_over_one() {
+    let w = World::new();
+    let facts = scenario_facts(&w, "E10b");
+    let [c1, rv, w1o, w2x, r1, b2] = facts_named(
+        &facts,
+        &["E10bC1", "E10bRv", "E10bW1o", "E10bW2x", "E10br1", "E10bb2"],
+    )[..] else {
+        unreachable!()
+    };
+    let mut s = unbounded(&w);
+    for f in [c1, w1o, w2x, r1, b2, rv] {
+        offer(&mut s, f);
+    }
+    let all = s.persisted_facts();
+    let bytes: usize = all.blocks.iter().map(|(_, b)| b.len()).sum();
+    let (records, certs, revocations, lists) = (
+        all.records.len(),
+        all.certificates.len(),
+        all.revocations.len(),
+        all.lists.len(),
+    );
+    assert!(
+        records > 0 && bytes > 0 && certs > 0 && revocations > 0 && lists > 0,
+        "{records} {bytes} {certs} {revocations} {lists}"
+    );
+    let load = |facts: FactSet, r: usize, b: usize, st: usize| {
+        let mut store = unbounded(&w);
+        let out = store.load_persisted_facts_within(facts, r, b, st);
+        (out, store)
+    };
+    let big = usize::MAX;
+    // At the edge the set is taken, and it gives the replica that persisted it.
+    let (out, store) = load(
+        all.clone(),
+        records,
+        bytes,
+        certs.max(revocations).max(lists),
+    );
+    assert!(out.is_ok());
+    assert_eq!(store.snapshot(&w.key_id), s.snapshot(&w.key_id));
+    // One under each bound, alone, is refused and nothing is loaded.
+    let refused = |facts: FactSet, r: usize, b: usize, st: usize| {
+        let (out, store) = load(facts, r, b, st);
+        assert!(matches!(out, Err(D1Error::TooLarge(_))), "{out:?}");
+        assert!(store.persisted_facts() == unbounded(&w).persisted_facts());
+    };
+    refused(all.clone(), records - 1, big, big);
+    refused(all.clone(), big, bytes - 1, big);
+    let only = |keep: u8| FactSet {
+        certificates: if keep == 0 {
+            all.certificates.clone()
+        } else {
+            vec![]
+        },
+        revocations: if keep == 1 {
+            all.revocations.clone()
+        } else {
+            vec![]
+        },
+        lists: if keep == 2 { all.lists.clone() } else { vec![] },
+        ..FactSet::default()
+    };
+    refused(only(0), big, big, certs - 1);
+    refused(only(1), big, big, revocations - 1);
+    refused(only(2), big, big, lists - 1);
+    assert!(load(only(0), big, big, certs).0.is_ok());
+    assert!(load(only(1), big, big, revocations).0.is_ok());
+    assert!(load(only(2), big, big, lists).0.is_ok());
 }
 
 // ---- certificate revocation: records leave and return -----------------------------------------------------------

@@ -81,7 +81,9 @@ pub use head::{
     ApplyOutcome, BlockAdded, CasHead, CasMutableStore, Dependency, EpochFloor, FactSet,
     HeadStatus, InvalidReason, ListAdded, ReadStatus, Snapshot, SyncReport, WriterRemoval,
     DEFAULT_WAITING_BYTES, DEFAULT_WAITING_CAPACITY, FORK_LIMIT, MAX_AGE_AWAY_SECS,
-    MAX_AGE_HOME_SECS, MAX_UNCHECKED_LISTS, MAX_UNCHECKED_PER_BODY, MAX_UNCHECKED_PER_SERIAL,
+    MAX_AGE_HOME_SECS, MAX_PERSISTED_BLOCK_BYTES, MAX_PERSISTED_RECORDS,
+    MAX_PERSISTED_STEWARD_FACTS, MAX_UNCHECKED_LISTS, MAX_UNCHECKED_PER_BODY,
+    MAX_UNCHECKED_PER_SERIAL,
 };
 pub use keys::{
     derive_epoch_key_for_tag, derive_partition_tag, derive_realm_wrap_key, random_bytes32,
