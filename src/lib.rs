@@ -58,12 +58,8 @@
 //!    means every consumer that hasn't opted out with
 //!    `default-features = false` sees the engine unchanged (and gains
 //!    the `ns` module and its three small direct dependencies).
-//! 2. **Being re-exported here is necessary but not sufficient.** Until
-//!    2026-09-23 `Context` and `Address` were re-exported while held
-//!    explicitly outside the freeze pending a ruling — see "`Context` and
-//!    `Address` are retired" below for how that resolved. Nothing is held
-//!    out of the freeze silently; a future exception would be named here
-//!    the same way.
+//! 2. **Being re-exported here is necessary but not sufficient.** Nothing is
+//!    held out of the freeze silently; an exception would be named here.
 //! 3. **Not everything public is frozen.** [`store::packfile`] is public
 //!    because the on-disk format is inspectable, but only its *format*
 //!    constants ([`store::packfile::PACK_MAGIC`],
@@ -74,39 +70,21 @@
 //!    **implementation, explicitly outside the lock**, and may change in a
 //!    minor release. Bind to [`ImmutableStore`] instead.
 //!
-//! ### `Context` and `Address` are retired, not provisional (2026-09-23)
+//! ### Addressing carries no context
 //!
-//! The 2026-06 storage lock named **`(hash, context)` addressing** as a
-//! pillar of the format. Two independent 2026-09-23 rulings —
-//! the design and security reviews', reached from different seats
-//! and converging on the same answer — retire it: `storage_kit` addresses
-//! by `(partition_id, content_id)` and knows nothing of logical identity.
-//! The 2026-06 lock's `(hash, context)` address is satisfied across two
-//! layers, not one: **the engine** holds the hash and deduplicates on it
-//! alone — which is exactly what the lock's own clause *"same bytes,
-//! different contexts = same payload deduplicated under one hash"*
-//! requires — and **the product's manifest** holds the context, per
-//! reference, beside the path (`bitchain`'s `ManifestEntry`, which
-//! `bitchain` now owns byte-for-byte). Re-introducing a context field into
-//! the pack entry would make identical bytes store twice, which the lock
-//! forbids, and would place an open-vocabulary opaque identifier in a
-//! cleartext replicated header, which the key design forbids.
+//! `storage_kit` addresses by `(partition_id, content_id)` and knows
+//! nothing of logical identity. The engine holds the hash and deduplicates
+//! on it alone — identical bytes are one physical entry — and the context
+//! of a reference is held by the product's manifest, beside the path.
+//! A context field in the pack entry would make identical bytes store
+//! twice, and would place an open-vocabulary opaque identifier in a
+//! cleartext replicated header, so there is none. `tree.root` is a bare
+//! [`struct@Hash`], and internal fragmentation nodes are keyed on hash
+//! alone.
 //!
-//! `Context` and `Address` no longer exist in this crate; the
-//! `Address`-vs-`Hash` typing of [`FragmentTree::root`] is gone with them —
-//! `tree.root` is a bare [`struct@Hash`]. The "internal fragmentation nodes are
-//! anonymous" rule [`fragment`] used to state in terms of `Context` is gone
-//! too: there is no longer a context for an internal node to be anonymous
-//! *relative to*. See
-//! `storage-addressing-hash-context-ruling-2026-09-23.md` and
-//! `storage-addressing-hash-context-ruling-security-2026-09-23.md` for the
-//! full rulings.
-//!
-//! `tests/conformance.rs`'s former "every address is anonymous" tripwire is
-//! replaced, not merely deleted — per both rulings, that is a condition of
-//! this retirement, not optional — by three cases asserting the property
-//! directly: same-bytes-one-partition dedup to exactly one physical entry,
-//! no unauthenticated caller-supplied value in any cleartext header, and no
+//! `tests/conformance.rs` asserts the property directly with three cases:
+//! same-bytes-one-partition dedup to exactly one physical entry, no
+//! unauthenticated caller-supplied value in any cleartext header, and no
 //! free-form logical-identity constructor on the public surface other than
 //! [`PartitionId`], whose use is gated by [`PartitionStore::create`]'s
 //! derivation check against the closed `subject.kind` vocabulary.
@@ -124,7 +102,7 @@
 //!
 //! [`PartitionId::for_person`], [`PartitionId::for_household`], and
 //! [`PartitionId::for_service`] are additive convenience constructors
-//! matching the "Standalone-first identity" ruling (R3) and its `service:`
+//! one partition per person, household and service principal, with the `service:`
 //! extension (the format-reservations spec §R.5): **one
 //! partition per person, one per household, and one per headless service
 //! principal**, derived as `PartitionId::derive(&format!
@@ -149,7 +127,7 @@
 //! reference — callers wrap that copy under a per-member household key
 //! above this crate, since this crate has no key-wrapping concept. This
 //! crate provides no cross-partition dedup primitive and none should be
-//! added without a format-version-bumping ruling.
+//! added without a format-version bump.
 //!
 //! ## Partition provisioning and the metadata record (2026-09-23)
 //!
@@ -174,8 +152,7 @@
 //! partition.
 //!
 //! This work's own `partition.json` schema is unaffected by the pack/idx
-//! entry layout landing alongside it in the same v3 bump (see "`Context`
-//! and `Address` are retired" above) — `format_version` here follows
+//! entry layout — `format_version` here follows
 //! [`FORMAT_VERSION`] and nothing else about this record's shape changes.
 
 pub mod addressing;

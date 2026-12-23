@@ -1,12 +1,8 @@
-//! Packfile on-disk layout — format v3, per the 2026-09-23
-//! storage-addressing rulings (the design and security reviews,
-//! Branch A). Entry meta is **54 bytes**; the `context` reservation the
-//! spec this superseded (the format-reservations spec)
-//! carried is withdrawn by both rulings — `(hash, context)` addressing
-//! never lands, so there is no 16-byte slot to grow into. `key_epoch`
-//! (u32, equality-only, single legal value `0` today) and `flags` (single
-//! legal value `0x00`, no bit assigned) remain exactly as that spec
-//! reserved them.
+//! Packfile on-disk layout — format v3. Entry meta is **54 bytes**; there is
+//! no `context` slot, because addressing is by hash alone and there is
+//! nothing for one to carry. `key_epoch` (u32, equality-only, single legal
+//! value `0` today) and `flags` (single legal value `0x00`, no bit
+//! assigned) remain exactly as the format-reservations spec reserved them.
 //!
 //! Two files per pack: `<pack_id>.pack` (data) and `<pack_id>.idx` (index).
 //! The index is git-pack style: derived and rebuildable from the `.pack`
@@ -53,7 +49,7 @@
 //! interpret meta at all to relocate the bytes.
 //!
 //! `codec` gains a third discriminant, `Sealed = 2`, reserved and rejected
-//! at v3 (the security review's request, adopted in
+//! at v3 (reserved by
 //! the format-reservations spec §R.2) — defined now so
 //! the value is not claimed for anything else, and becomes legal at the
 //! seal-freeze version. This crate implements **no encryption**; that is a
@@ -73,13 +69,12 @@ pub const HEADER_LEN: usize = 4 + 4 + PARTITION_ID_LEN;
 pub const TRAILER_LEN: usize = 8 + HASH_LEN;
 /// `hash(32) | codec(1) | flags(1) | key_epoch(4) | uncompressed_len(8) |
 /// stored_len(8)` = 54. Pinned by `ENTRY_META_LEN_IS_54` below — growing
-/// this is a compile error with a ruling attached, not a diff someone skims.
+/// this is a compile error, not a diff someone skims.
 pub const ENTRY_META_LEN: usize = HASH_LEN + 1 + 1 + 4 + 8 + 8;
 
 const _ENTRY_META_LEN_IS_54: () = assert!(
     ENTRY_META_LEN == 54,
-    "ENTRY_META_LEN must be 54 per the 2026-09-23 storage-addressing rulings (Branch A) \
-     — see storage-addressing-hash-context-ruling-2026-09-23.md"
+    "ENTRY_META_LEN must be 54: the entry meta carries no context field"
 );
 
 /// Storage codec applied to an entry's payload.
@@ -91,7 +86,7 @@ pub enum Codec {
     /// Payload is Zstd-compressed.
     Zstd = 1,
     /// Payload is AEAD-sealed. **Reserved and rejected at format v3** — the
-    /// discriminant is defined now (the security review's request) so it is
+    /// discriminant is defined now so it is
     /// not claimed for anything else; it becomes legal at the seal-freeze
     /// version. This crate implements no encryption today and no writer
     /// here ever emits this value.
