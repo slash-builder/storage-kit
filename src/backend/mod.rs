@@ -8,7 +8,7 @@
 //! through a sync trait would mean either blocking a runtime thread on
 //! every call or silently spinning up a throwaway executor per call.
 //! Neither is acceptable for a Kit meant to be embedded in async host
-//! applications (Refraction, Quickring Courier).
+//! applications.
 //!
 //! `AsyncImmutableStore` is the uniform contract all three backends here
 //! implement. `LocalBackend` is a thin async wrapper over

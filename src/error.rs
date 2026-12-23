@@ -42,6 +42,12 @@ pub enum StorageError {
     #[error("partition already provisioned: {0}")]
     PartitionAlreadyProvisioned(String),
 
+    /// Fail-closed refusal of plaintext where sealed data is required: a person partition created without
+    /// `sealed-required`, a person partition whose record says plaintext, or a write to a sealed partition that is not a
+    /// well-formed D-1 block (or a plaintext manifest).
+    #[error("plaintext refused: {0}")]
+    PlaintextRefused(String),
+
     #[error("compression: {0}")]
     Compression(String),
 

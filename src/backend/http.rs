@@ -7,20 +7,24 @@
 use crate::addressing::{Hash, PartitionId};
 use crate::backend::AsyncImmutableStore;
 use crate::error::StorageError;
+use crate::partition::ReplicationTarget;
 use crate::store::packfile::{decode, encode, Codec};
 
 pub struct HttpBackend {
     client: reqwest::Client,
     base_url: String,
-    partition_id: PartitionId,
+    target: ReplicationTarget,
 }
 
 impl HttpBackend {
-    pub fn new(base_url: impl Into<String>, partition_id: PartitionId) -> Self {
+    /// A backend for the partition `target` names ([`ReplicationTarget`]: checked before it is built, so a plaintext
+    /// partition that must be sealed never gets one). For a **sealed** partition `put` stores only a well-formed D-1 block
+    /// of the partition's tag, and checks it before any request is made.
+    pub fn new(base_url: impl Into<String>, target: &ReplicationTarget) -> Self {
         HttpBackend {
             client: reqwest::Client::new(),
             base_url: base_url.into(),
-            partition_id,
+            target: *target,
         }
     }
 
@@ -28,7 +32,7 @@ impl HttpBackend {
         format!(
             "{}/{}/{}",
             self.base_url.trim_end_matches('/'),
-            self.partition_id.to_hex(),
+            self.target.partition_id().to_hex(),
             hash.to_hex()
         )
     }
@@ -77,6 +81,8 @@ impl AsyncImmutableStore for HttpBackend {
     }
 
     async fn put(&self, data: &[u8]) -> Result<Hash, StorageError> {
+        // Before any request: a sealed partition takes only a block of its tag.
+        self.target.check_payload(data)?;
         let hash = Hash::of(data);
         if self.has(&hash).await.unwrap_or(false) {
             return Ok(hash);
@@ -114,6 +120,6 @@ impl AsyncImmutableStore for HttpBackend {
     }
 
     fn partition_id(&self) -> PartitionId {
-        self.partition_id
+        self.target.partition_id()
     }
 }

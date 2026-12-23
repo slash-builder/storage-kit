@@ -1,22 +1,12 @@
-//! `(partition_id, content_id)` addressing — format v3, per the 2026-09-23
-//! storage-addressing rulings (the design and security reviews, ruling
-//! independently and converging on the same answer — Branch A).
+//! `(partition_id, content_id)` addressing — format v3.
 //!
 //! Physical storage is keyed by **hash alone** (BLAKE3 of the plaintext);
-//! that is the only thing dedup and the packfile layer ever look at.
-//! `Context` and `Address` — the 16-byte partition-scoped logical-identity
-//! field the 2026-06 storage lock named as `(hash, context)` — are retired
-//! from this crate entirely. Both rulings found the same thing from
-//! different seats: the lock's dedup clause ("same bytes, different
-//! contexts = same payload deduplicated under one hash") is satisfied by
-//! hash-only keying and **violated** by compositing the storage key on a
-//! context, so making `context` real was never a way to honour the lock —
-//! it was the option that broke it. The lock's other half — context
-//! travelling with the address, tracking logical identity separately —
-//! already lives one layer up, in `bitchain`'s `ManifestEntry { path,
-//! context, root_hash }`, which `bitchain` now owns byte-for-byte
-//! (`storage-addressing-hash-context-ruling-2026-09-23.md`,
-//! `storage-addressing-hash-context-ruling-security-2026-09-23.md`).
+//! that is the only thing dedup and the packfile layer ever look at. There
+//! is no partition-scoped logical-identity field in an address: keying the
+//! storage key on a context would store identical bytes once per context,
+//! which defeats dedup ("same bytes, different contexts = same payload
+//! deduplicated under one hash"). A context travels with the reference one
+//! layer up, in the product's manifest entry (path, context, root hash).
 //!
 //! `storage-kit` addresses by `(partition_id, content_id)` and knows
 //! nothing of logical identity. It never will: `PartitionId::derive` is the
@@ -125,7 +115,7 @@ impl PartitionId {
     /// the format-reservations spec §R.5): a headless
     /// principal gets its own partition rather than a second wrap of a
     /// person's key, because its key cannot be derived by wrapping a
-    /// person's — the security review ruled a service principal needs
+    /// person's — a service principal needs
     /// independent key custody so, e.g., division CI cannot run under a
     /// person's principal. `service:` is the domain-separator prefix,
     /// naming this the third and last member of the closed `subject.kind`
@@ -134,6 +124,19 @@ impl PartitionId {
     /// domain-separation rationale and the no-cross-partition-dedup rule.
     pub fn for_service(service_id: &str) -> Self {
         PartitionId::derive(&format!("service:{service_id}"))
+    }
+
+    /// The partition id of a **sealed** partition: its D-1 tag ([`crate::d1::PartitionTag`]), unchanged. The tag is a keyed
+    /// function of the realm key, so this id cannot be computed, or enumerated from account ids, without it; one value is the
+    /// storage location, the key-derivation input and the associated data of every block the partition holds. A sealed
+    /// partition is never given the unkeyed id [`PartitionId::derive`] computes.
+    pub fn from_tag(tag: &crate::d1::PartitionTag) -> Self {
+        PartitionId(*tag.as_bytes())
+    }
+
+    /// This id read as a D-1 tag: the value a block of this partition carries in its header.
+    pub fn as_tag(&self) -> crate::d1::PartitionTag {
+        crate::d1::PartitionTag::from_bytes(self.0)
     }
 
     pub fn from_bytes(bytes: [u8; PARTITION_ID_LEN]) -> Self {

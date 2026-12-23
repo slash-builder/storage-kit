@@ -1,6 +1,5 @@
-//! Recursive fragmentation — format v3, locked by design decision,
-//! addressing retired to `(partition_id, content_id)` per the 2026-09-23
-//! storage-addressing rulings.
+//! Recursive fragmentation — format v3, addressed by
+//! `(partition_id, content_id)`.
 //!
 //! Content is split into **leaves** (raw chunk bytes) by a configurable
 //! chunking profile (FastCDC or fixed-size), then leaves are folded
@@ -229,10 +228,10 @@ mod tests {
 
     fn store_for(name: &str) -> (tempfile::TempDir, PartitionStore) {
         let dir = tempdir().unwrap();
-        let partition_id = PartitionId::for_person(name);
+        let partition_id = PartitionId::for_household(name);
         let spec = PartitionSpec {
             subject: Subject {
-                kind: SubjectKind::Person,
+                kind: SubjectKind::Household,
                 id: name.to_string(),
             },
             retention_class: RetentionClass::Standard,

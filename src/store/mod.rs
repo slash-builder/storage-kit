@@ -18,7 +18,9 @@ pub mod packfile;
 
 use crate::addressing::{Hash, PartitionId};
 use crate::error::{Result, StorageError};
-use crate::partition::{self, EncryptionMode, PartitionRecord, PartitionSpec, RetentionClass};
+use crate::partition::{
+    self, EncryptionMode, PartitionRecord, PartitionSpec, RetentionClass, Subject,
+};
 use packfile::PackWriter;
 use std::collections::HashMap;
 use std::fs;
@@ -118,15 +120,30 @@ pub struct PartitionStore {
     sealed_lookup: HashMap<Hash, usize>,
 }
 
+/// The grammar of a sealed manifest's name: `[a-z0-9._-]`, 1 to 128 bytes, no leading dot.
+fn is_manifest_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+        })
+        && !name.starts_with('.')
+}
+
 impl PartitionStore {
     /// Provision a new partition (spec §3.7). Fails with
     /// [`StorageError::PartitionAlreadyProvisioned`] if `partition.json`
     /// already exists. **The only place a partition directory is ever
     /// created** — `open` creates none.
     ///
-    /// Verifies `PartitionId::derive("{subject.kind}:{subject.id}") ==
-    /// partition_id`: a partition cannot be provisioned under a subject it
-    /// was not derived from. Writes the portable record
+    /// A **plaintext** partition's id is verified to be
+    /// `PartitionId::derive("{subject.kind}:{subject.id}")`: a partition
+    /// cannot be provisioned under a subject it was not derived from. A
+    /// **sealed** partition's id is its D-1 tag ([`PartitionId::from_tag`]),
+    /// a keyed value this crate cannot recompute, and is made by
+    /// [`PartitionStore::create_sealed`], which takes the tag: `create` refuses a
+    /// `SealedRequired` spec ([`StorageError::PartitionBoundary`]), so a raw id,
+    /// the unkeyed one included, is never given to a sealed partition. Writes the portable record
     /// (`partition.json`, inside the partition directory, replicated) and
     /// the local subject binding (`partitions.local.json`, at the store
     /// root, never replicated) as two separate writes — see
@@ -134,12 +151,55 @@ impl PartitionStore {
     ///
     /// There is no default retention class: `spec.retention_class` is a
     /// required field, and this method never substitutes one.
+    ///
+    /// A person partition and the stewardship partition
+    /// ([`Subject::household_stewardship`]) must be
+    /// `EncryptionMode::SealedRequired`; anything else is
+    /// [`StorageError::PlaintextRefused`] and nothing is created. So is a
+    /// plaintext partition at an id [`PartitionStore::bind_sealed_tag`] has
+    /// recorded as a sealed tag.
     pub fn create(
         store_root: &Path,
         partition_id: PartitionId,
         spec: PartitionSpec,
     ) -> Result<Self> {
-        partition::verify_derivation(partition_id, &spec.subject)?;
+        if spec.encryption_mode == EncryptionMode::SealedRequired {
+            return Err(StorageError::PartitionBoundary(
+                "a sealed-required partition is made with create_sealed, which takes its tag"
+                    .into(),
+            ));
+        }
+        Self::create_at(store_root, partition_id, spec)
+    }
+
+    /// Provision a **sealed** partition at its D-1 tag ([`PartitionId::from_tag`]): the tag is stated by the caller, as
+    /// learned from a verified grant, since this crate cannot recompute it. `spec.encryption_mode` must be
+    /// `SealedRequired` ([`StorageError::PartitionBoundary`] otherwise), and a tag equal to the unkeyed id of the
+    /// spec's own subject is refused. Everything else is as for [`PartitionStore::create`]: a record and a local binding that
+    /// marks the id as a sealed tag, and a refusal (nothing created) of a partition that exists.
+    pub fn create_sealed(
+        store_root: &Path,
+        tag: &crate::d1::PartitionTag,
+        spec: PartitionSpec,
+    ) -> Result<Self> {
+        if spec.encryption_mode != EncryptionMode::SealedRequired {
+            return Err(StorageError::PartitionBoundary(
+                "create_sealed makes a sealed-required partition".into(),
+            ));
+        }
+        Self::create_at(store_root, PartitionId::from_tag(tag), spec)
+    }
+
+    fn create_at(
+        store_root: &Path,
+        partition_id: PartitionId,
+        spec: PartitionSpec,
+    ) -> Result<Self> {
+        partition::check_creatable(partition_id, &spec)?;
+        partition::check_not_a_known_sealed_tag(store_root, partition_id, spec.encryption_mode)?;
+        if spec.encryption_mode == EncryptionMode::Plaintext {
+            partition::verify_derivation(partition_id, &spec.subject)?;
+        }
 
         if partition::is_provisioned(store_root, partition_id) {
             return Err(StorageError::PartitionAlreadyProvisioned(
@@ -153,9 +213,40 @@ impl PartitionStore {
         let record =
             partition::new_record(partition_id, spec.retention_class, spec.encryption_mode);
         partition::write_new_record(store_root, partition_id, &record)?;
-        partition::bind_local(store_root, partition_id, &spec.subject, &spec.label)?;
+        partition::bind_local(
+            store_root,
+            partition_id,
+            &spec.subject,
+            &spec.label,
+            spec.encryption_mode == EncryptionMode::SealedRequired,
+        )?;
 
         Self::open_provisioned(store_root, partition_id, record)
+    }
+
+    /// The target to give an [`S3Backend`](crate::S3Backend) or [`HttpBackend`](crate::HttpBackend) for the partition
+    /// `partition_id` held under `store_root`: its record is read (and checked, as `open` checks it) and its local binding
+    /// names the subject. A sealed partition is always a target; a plaintext one only for a service subject
+    /// ([`ReplicationTarget`](crate::partition::ReplicationTarget)).
+    pub fn replication_target(
+        store_root: &Path,
+        partition_id: PartitionId,
+    ) -> Result<partition::ReplicationTarget> {
+        partition::replication_target(store_root, partition_id)
+    }
+
+    /// Record that `partition_id` is the tag of a sealed partition for `subject`, as learned from a verified grant, before
+    /// any record for it is here. From then on this replica refuses a plaintext record at that id (`open`,
+    /// [`copy_partition_record`](crate::partition::copy_partition_record) and `create` all fail with
+    /// [`StorageError::PlaintextRefused`]), whether or not the subject is a person. Refused the same way if a plaintext
+    /// record is already there. Written to the local binding file only, never replicated. Idempotent.
+    pub fn bind_sealed_tag(
+        store_root: &Path,
+        partition_id: PartitionId,
+        subject: &Subject,
+        label: &Option<String>,
+    ) -> Result<()> {
+        partition::bind_sealed(store_root, partition_id, subject, label)
     }
 
     /// Open an already-provisioned partition (spec §3.7). Fails with
@@ -275,8 +366,7 @@ impl PartitionStore {
     /// This partition's encryption mode. Immutable for the partition's
     /// lifetime — there is no `set_encryption_mode`; no transition is legal
     /// in either direction. Minting a new partition and copying into it is
-    /// the only way to change one. This crate implements no encryption
-    /// today; `plaintext` is the only value any current caller can produce.
+    /// the only way to change one.
     pub fn encryption_mode(&self) -> EncryptionMode {
         self.record.encryption_mode
     }
@@ -291,7 +381,17 @@ impl PartitionStore {
 
     /// Persist `manifest_json` under this partition's `manifests/` tree so
     /// `gc` can discover it as a root to keep alive.
+    ///
+    /// Refused ([`StorageError::PlaintextRefused`]) on a `sealed-required`
+    /// partition: a plaintext manifest names hashes and entries. Use
+    /// [`PartitionStore::write_sealed_manifest`] there.
     pub fn write_manifest(&self, name: &str, manifest_json: &str) -> Result<PathBuf> {
+        if self.record.encryption_mode == EncryptionMode::SealedRequired {
+            return Err(StorageError::PlaintextRefused(
+                "write_manifest is plaintext; use write_sealed_manifest on a sealed-required partition"
+                    .into(),
+            ));
+        }
         let dir = self.manifests_dir();
         fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{name}.json"));
@@ -299,7 +399,50 @@ impl PartitionStore {
         Ok(path)
     }
 
+    /// The sealed form of [`PartitionStore::write_manifest`] for a `sealed-required` partition: `block` must be a
+    /// well-formed D-1 block (canonical bytes), stored as `manifests/<name>.d1block`. Refused on a plaintext partition.
+    ///
+    /// **No rollback protection (known 0.3 limit).** The file is replaced whole, so writing an *older* valid block back
+    /// under the same name is accepted: a sealed manifest is a mutable pointer that anyone with this API or the disk can roll
+    /// back. **No security state is ever kept in a sealed manifest** (not a roster, a restore ledger, a counter, a set of keys
+    /// ever listed or an install marker): state whose rollback is a security event belongs in the D-1 CAS (the head rule,
+    /// which only moves forward) or in the device's protected storage. The planned remedy is a sequence number inside the sealed block that this call checks, once sealed GC
+    /// roots are designed.
+    ///
+    /// **GC roots:** a sealed manifest cannot be parsed without the epoch key, so [`PartitionStore::list_manifests`]
+    /// returns an **error** on a sealed partition rather than an empty list: a collector that marks only what it
+    /// returns (as bitchain's does) therefore fails closed instead of deleting everything. Sealed GC roots are not
+    /// designed yet.
+    pub fn write_sealed_manifest(&self, name: &str, block: &[u8]) -> Result<PathBuf> {
+        if self.record.encryption_mode != EncryptionMode::SealedRequired {
+            return Err(StorageError::PartitionBoundary(
+                "write_sealed_manifest is only for a sealed-required partition".into(),
+            ));
+        }
+        partition::require_d1_block(block, self.partition_id)?;
+        // Same strict grammar as the crate's other names (`[a-z0-9._-]`, 1-128, no leading dot): no separators, no `..`.
+        if !is_manifest_name(name) {
+            return Err(StorageError::InvalidAddress(format!(
+                "manifest name `{name}`"
+            )));
+        }
+        let dir = self.manifests_dir();
+        fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("{name}.d1block"));
+        fs::write(&path, block)?;
+        Ok(path)
+    }
+
     pub fn list_manifests(&self) -> Result<Vec<PathBuf>> {
+        // Fail closed: a collector that marks only what this returns would treat a sealed partition as having no roots
+        // and drop its content. Sealed manifests are not listable until sealed GC roots are designed.
+        if self.record.encryption_mode == EncryptionMode::SealedRequired {
+            return Err(StorageError::PartitionBoundary(
+                "list_manifests is unavailable on a sealed-required partition: its roots are sealed, and a collector \
+                 that sees none would delete its content"
+                    .into(),
+            ));
+        }
         let dir = self.manifests_dir();
         if !dir.exists() {
             return Ok(Vec::new());
@@ -450,6 +593,12 @@ impl PartitionStore {
     /// — see [`packfile::EntryMeta::validate_reserved`]'s module docs for
     /// why a byte-mover is deliberately meta-blind.
     pub fn put_raw(&mut self, meta: packfile::EntryMeta, payload: &[u8]) -> Result<Hash> {
+        if self.record.encryption_mode == EncryptionMode::SealedRequired {
+            partition::require_d1_block(
+                &packfile::decode(meta.codec, payload)?,
+                self.partition_id,
+            )?;
+        }
         if self.has(&meta.hash) {
             return Ok(meta.hash); // per-partition dedup, keyed by hash only
         }
@@ -489,6 +638,9 @@ impl ImmutableStore for PartitionStore {
     }
 
     fn put(&mut self, data: &[u8]) -> Result<Hash> {
+        if self.record.encryption_mode == EncryptionMode::SealedRequired {
+            partition::require_d1_block(data, self.partition_id)?;
+        }
         let hash = Hash::of(data);
         if self.has(&hash) {
             return Ok(hash); // per-partition dedup, keyed by hash only
@@ -514,11 +666,11 @@ mod tests {
     /// Provision a person partition for `name` with `retention_class`,
     /// via the real `create()` path — mkdir-on-first-write ended, so every
     /// test that wants a working store must provision one explicitly now.
-    fn create_person(dir: &Path, name: &str, retention_class: RetentionClass) -> PartitionStore {
-        let partition_id = PartitionId::for_person(name);
+    fn create_household(dir: &Path, name: &str, retention_class: RetentionClass) -> PartitionStore {
+        let partition_id = PartitionId::for_household(name);
         let spec = PartitionSpec {
             subject: Subject {
-                kind: SubjectKind::Person,
+                kind: SubjectKind::Household,
                 id: name.to_string(),
             },
             retention_class,
@@ -531,7 +683,7 @@ mod tests {
     #[test]
     fn put_dedups_within_partition() {
         let dir = tempdir().unwrap();
-        let mut store = create_person(dir.path(), "dedup-test", RetentionClass::Standard);
+        let mut store = create_household(dir.path(), "dedup-test", RetentionClass::Standard);
 
         let h1 = store.put(b"same bytes").unwrap();
         let h2 = store.put(b"same bytes").unwrap();
@@ -545,7 +697,7 @@ mod tests {
     #[test]
     fn put_then_get_roundtrips() {
         let dir = tempdir().unwrap();
-        let mut store = create_person(dir.path(), "roundtrip-test", RetentionClass::Standard);
+        let mut store = create_household(dir.path(), "roundtrip-test", RetentionClass::Standard);
         let hash = store.put(b"round trip me").unwrap();
         let back = store.get(&hash).unwrap();
         assert_eq!(back, b"round trip me");
@@ -554,10 +706,11 @@ mod tests {
     #[test]
     fn seal_then_reopen_still_reads() {
         let dir = tempdir().unwrap();
-        let partition_id = PartitionId::for_person("seal-reopen-test");
+        let partition_id = PartitionId::for_household("seal-reopen-test");
         let hash;
         {
-            let mut store = create_person(dir.path(), "seal-reopen-test", RetentionClass::Standard);
+            let mut store =
+                create_household(dir.path(), "seal-reopen-test", RetentionClass::Standard);
             hash = store.put(b"persist across reopen").unwrap();
             store.seal_active().unwrap();
         }
@@ -569,8 +722,8 @@ mod tests {
     #[test]
     fn partitions_are_isolated_directories() {
         let dir = tempdir().unwrap();
-        let mut store_a = create_person(dir.path(), "partition-a", RetentionClass::Standard);
-        let mut store_b = create_person(dir.path(), "partition-b", RetentionClass::Standard);
+        let mut store_a = create_household(dir.path(), "partition-a", RetentionClass::Standard);
+        let mut store_b = create_household(dir.path(), "partition-b", RetentionClass::Standard);
 
         let hash_a = store_a.put(b"only in a").unwrap();
         let _hash_b = store_b.put(b"only in b").unwrap();
@@ -583,7 +736,7 @@ mod tests {
     #[test]
     fn open_on_an_unprovisioned_partition_fails() {
         let dir = tempdir().unwrap();
-        let partition_id = PartitionId::for_person("never-created");
+        let partition_id = PartitionId::for_household("never-created");
         let err = match PartitionStore::open(dir.path(), partition_id) {
             Err(e) => e,
             Ok(_) => panic!("open() must not create a partition on first use"),
@@ -594,7 +747,7 @@ mod tests {
     #[test]
     fn open_creates_no_directory() {
         let dir = tempdir().unwrap();
-        let partition_id = PartitionId::for_person("open-creates-nothing");
+        let partition_id = PartitionId::for_household("open-creates-nothing");
         let _ = PartitionStore::open(dir.path(), partition_id);
         assert!(
             !dir.path().join(partition_id.to_hex()).exists(),
@@ -605,10 +758,10 @@ mod tests {
     #[test]
     fn create_twice_fails_already_provisioned() {
         let dir = tempdir().unwrap();
-        let partition_id = PartitionId::for_person("double-create");
+        let partition_id = PartitionId::for_household("double-create");
         let spec = || PartitionSpec {
             subject: Subject {
-                kind: SubjectKind::Person,
+                kind: SubjectKind::Household,
                 id: "double-create".to_string(),
             },
             retention_class: RetentionClass::Standard,
@@ -627,10 +780,10 @@ mod tests {
     fn create_rejects_a_subject_that_does_not_derive_the_partition_id() {
         let dir = tempdir().unwrap();
         // Deliberately mismatched: this id was not derived from the subject.
-        let partition_id = PartitionId::for_person("someone-else");
+        let partition_id = PartitionId::for_household("someone-else");
         let spec = PartitionSpec {
             subject: Subject {
-                kind: SubjectKind::Person,
+                kind: SubjectKind::Household,
                 id: "not-someone-else".to_string(),
             },
             retention_class: RetentionClass::Standard,
@@ -649,11 +802,11 @@ mod tests {
     #[test]
     fn list_partitions_only_reports_provisioned_partitions() {
         let dir = tempdir().unwrap();
-        let provisioned = create_person(dir.path(), "listed", RetentionClass::Standard);
+        let provisioned = create_household(dir.path(), "listed", RetentionClass::Standard);
         let provisioned_id = provisioned.partition_id();
 
         // An orphan: a 32-hex directory with no partition.json.
-        let orphan_id = PartitionId::for_person("orphan");
+        let orphan_id = PartitionId::for_household("orphan");
         fs::create_dir_all(dir.path().join(orphan_id.to_hex())).unwrap();
 
         let listed = list_partitions(dir.path()).unwrap();
@@ -667,14 +820,14 @@ mod tests {
     #[test]
     fn retention_class_is_visible_and_matches_what_was_provisioned() {
         let dir = tempdir().unwrap();
-        let store = create_person(dir.path(), "durable-check", RetentionClass::Durable);
+        let store = create_household(dir.path(), "durable-check", RetentionClass::Durable);
         assert_eq!(store.retention_class(), RetentionClass::Durable);
     }
 
     #[test]
     fn encryption_mode_is_visible_and_matches_what_was_provisioned() {
         let dir = tempdir().unwrap();
-        let partition_id = PartitionId::for_person("sealed-required-check");
+        let partition_id = sealed_id("sealed-required-check");
         let spec = PartitionSpec {
             subject: Subject {
                 kind: SubjectKind::Person,
@@ -684,7 +837,8 @@ mod tests {
             encryption_mode: EncryptionMode::SealedRequired,
             label: None,
         };
-        let store = PartitionStore::create(dir.path(), partition_id, spec).unwrap();
+        let store =
+            PartitionStore::create_sealed(dir.path(), &partition_id.as_tag(), spec).unwrap();
         assert_eq!(store.encryption_mode(), EncryptionMode::SealedRequired);
 
         // Immutable across a reopen, same as retention_class.
@@ -694,11 +848,200 @@ mod tests {
 
     #[test]
     fn encryption_mode_defaults_to_plaintext_for_current_callers() {
-        // `create_person` is the standard test helper; it must produce the
-        // only value any current caller can produce — there is no
-        // encryption implemented yet.
+        // `create_household` is the standard test helper for non-person
+        // partitions, which may still be plaintext.
         let dir = tempdir().unwrap();
-        let store = create_person(dir.path(), "plaintext-check", RetentionClass::Standard);
+        let store = create_household(dir.path(), "plaintext-check", RetentionClass::Standard);
         assert_eq!(store.encryption_mode(), EncryptionMode::Plaintext);
+    }
+
+    /// The id of the sealed partition `name`: a tag, as a realm key would derive it (here, any value that is not the
+    /// unkeyed id of a subject).
+    fn sealed_id(name: &str) -> PartitionId {
+        let hash = blake3::hash(format!("tag of {name}").as_bytes());
+        PartitionId::from_tag(&crate::d1::PartitionTag::from_bytes(
+            *hash.as_bytes().first_chunk::<16>().unwrap(),
+        ))
+    }
+
+    fn create_sealed(dir: &Path, kind: SubjectKind, name: &str) -> PartitionStore {
+        let partition_id = sealed_id(name);
+        let spec = PartitionSpec {
+            subject: Subject {
+                kind,
+                id: name.to_string(),
+            },
+            retention_class: RetentionClass::Standard,
+            encryption_mode: EncryptionMode::SealedRequired,
+            label: None,
+        };
+        PartitionStore::create_sealed(dir, &partition_id.as_tag(), spec).unwrap()
+    }
+
+    /// A block of the partition `id`.
+    fn block_bytes(id: PartitionId, plain: &[u8]) -> Vec<u8> {
+        let k = crate::d1::KEpoch::generate().unwrap();
+        crate::d1::D1Block::seal(&id.as_tag(), 1, &k, plain)
+            .unwrap()
+            .to_canonical_bytes()
+    }
+
+    #[test]
+    fn a_person_partition_cannot_be_created_plaintext_and_nothing_is_left_behind() {
+        let dir = tempdir().unwrap();
+        let partition_id = PartitionId::for_person("plain-person");
+        let spec = PartitionSpec {
+            subject: Subject {
+                kind: SubjectKind::Person,
+                id: "plain-person".to_string(),
+            },
+            retention_class: RetentionClass::Standard,
+            encryption_mode: EncryptionMode::Plaintext,
+            label: None,
+        };
+        let err = PartitionStore::create(dir.path(), partition_id, spec)
+            .err()
+            .expect("plaintext person must be refused");
+        assert!(matches!(err, StorageError::PlaintextRefused(_)), "{err}");
+        assert_eq!(
+            fs::read_dir(dir.path()).unwrap().count(),
+            0,
+            "no directory, record or binding"
+        );
+        assert!(list_partitions(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_sealed_person_partition_stores_only_d1_blocks() {
+        let dir = tempdir().unwrap();
+        let id = sealed_id("sealed-person");
+        let mut store = create_sealed(dir.path(), SubjectKind::Person, "sealed-person");
+        for plain in [&b"my diary"[..], b"", b"{\"files\": []}"] {
+            assert!(matches!(
+                store.put(plain),
+                Err(StorageError::PlaintextRefused(_))
+            ));
+        }
+        assert!(
+            store.all_hashes().is_empty(),
+            "a refused put stores nothing"
+        );
+
+        let bytes = block_bytes(id, b"my diary");
+        let h = store.put(&bytes).unwrap();
+        assert_eq!(
+            h,
+            Hash::of(&bytes),
+            "the address is the hash of the block bytes"
+        );
+        assert_eq!(store.get(&h).unwrap(), bytes);
+        assert_eq!(store.put(&bytes).unwrap(), h, "dedup still applies");
+
+        // The byte-exact relocation primitive is gated too.
+        let meta = packfile::EntryMeta {
+            hash: Hash::of(b"plain"),
+            codec: packfile::Codec::Raw,
+            flags: 0,
+            key_epoch: 0,
+            uncompressed_len: 5,
+            stored_len: 5,
+        };
+        assert!(matches!(
+            store.put_raw(meta, b"plain"),
+            Err(StorageError::PlaintextRefused(_))
+        ));
+
+        // Fragmenting plaintext into a sealed partition fails closed on the first leaf.
+        let r = crate::fragment::build_fragment_tree(
+            b"plaintext chunk",
+            &crate::fragment::ChunkingProfile::default(),
+            &mut store,
+        );
+        assert!(matches!(r, Err(StorageError::PlaintextRefused(_))));
+
+        // Reopening keeps the gate (it comes from the record).
+        let mut again = PartitionStore::open(dir.path(), id).unwrap();
+        assert!(again.put(b"still plaintext").is_err());
+        assert!(again.put(&block_bytes(id, b"x")).is_ok());
+    }
+
+    #[test]
+    fn manifests_on_a_sealed_partition_are_sealed_only() {
+        let dir = tempdir().unwrap();
+        let id = sealed_id("manifest-person");
+        let store = create_sealed(dir.path(), SubjectKind::Person, "manifest-person");
+        assert!(matches!(
+            store.write_manifest("m", "{\"roots\": []}"),
+            Err(StorageError::PlaintextRefused(_))
+        ));
+        assert!(store
+            .write_sealed_manifest("m", b"{\"roots\": []}")
+            .is_err());
+        let path = store
+            .write_sealed_manifest("m", &block_bytes(id, b"roots"))
+            .unwrap();
+        assert!(path.is_file());
+        // `list_manifests` fails closed rather than returning "no roots" (which a collector would act on).
+        assert!(matches!(
+            store.list_manifests(),
+            Err(StorageError::PartitionBoundary(_))
+        ));
+
+        // The name is validated: no separators, traversal, dots-first, empties or over-length.
+        let good = block_bytes(id, b"roots");
+        for bad in [
+            "../escape",
+            "a/b",
+            "..",
+            ".hidden",
+            "",
+            "UPPER",
+            "a\\b",
+            "x\0y",
+        ] {
+            assert!(
+                matches!(
+                    store.write_sealed_manifest(bad, &good),
+                    Err(StorageError::InvalidAddress(_))
+                ),
+                "name {bad:?} must be refused"
+            );
+        }
+        assert!(store
+            .write_sealed_manifest(&"a".repeat(129), &good)
+            .is_err());
+        assert!(store.write_sealed_manifest(&"a".repeat(128), &good).is_ok());
+        assert!(!dir.path().join("escape.d1block").exists());
+
+        // A plaintext partition keeps its current behaviour and has no sealed form.
+        let plain = create_household(dir.path(), "manifest-hh", RetentionClass::Standard);
+        plain.write_manifest("m", "{\"roots\": []}").unwrap();
+        assert_eq!(plain.list_manifests().unwrap().len(), 1);
+        assert!(plain
+            .write_sealed_manifest("m", &block_bytes(id, b"x"))
+            .is_err());
+    }
+
+    #[test]
+    fn plaintext_household_and_service_partitions_are_unaffected() {
+        let dir = tempdir().unwrap();
+        let mut hh = create_household(dir.path(), "still-plain", RetentionClass::Standard);
+        hh.put(b"family photos list").unwrap();
+        let service_id = PartitionId::for_service("svc");
+        let mut svc = PartitionStore::create(
+            dir.path(),
+            service_id,
+            PartitionSpec {
+                subject: Subject {
+                    kind: SubjectKind::Service,
+                    id: "svc".into(),
+                },
+                retention_class: RetentionClass::Standard,
+                encryption_mode: EncryptionMode::Plaintext,
+                label: None,
+            },
+        )
+        .unwrap();
+        svc.put(b"ci cache").unwrap();
     }
 }

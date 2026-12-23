@@ -90,10 +90,10 @@ mod tests {
     #[tokio::test]
     async fn put_then_get_roundtrips() {
         let dir = tempdir().unwrap();
-        let partition_id = PartitionId::for_person("storage-kit-local-test");
+        let partition_id = PartitionId::for_household("storage-kit-local-test");
         let spec = PartitionSpec {
             subject: Subject {
-                kind: SubjectKind::Person,
+                kind: SubjectKind::Household,
                 id: "storage-kit-local-test".to_string(),
             },
             retention_class: RetentionClass::Standard,
