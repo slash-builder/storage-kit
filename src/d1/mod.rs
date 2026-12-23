@@ -58,6 +58,17 @@ pub mod secrets;
 pub mod writer;
 pub mod writer_list;
 
+/// The Ed25519 types of this module's API, re-exported so that a consumer builds a realm root, a steward or a device (in
+/// production and in tests) with the version of `ed25519-dalek` this crate was built against and without naming that crate:
+/// [`StewardSigner::new`], [`StewardCert::issue`], [`RealmRoot::new`], [`SealKeyAttestation`] and the
+/// [`IdentityRoster`] take and return them.
+///
+/// These are the `ed25519-dalek` types, so **a major version bump of `ed25519-dalek` is a breaking release of this crate**
+/// (as it already is for the signatures of the functions above): the re-export makes that visible, it does not add to it.
+pub mod ed25519 {
+    pub use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+}
+
 pub use attest::{
     EnrolChallenge, IdentityRoster, SealKeyAttestation, ENROL_CHALLENGE_LEN,
     SEAL_KEY_ATTESTATION_LEN,
