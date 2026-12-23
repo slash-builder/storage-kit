@@ -47,6 +47,7 @@ frozen.
 | `0.2.0` | 3 | Format v3: `Context`/`Address` retired, `create`/`open` split, partition record |
 | `0.2.1` | 3 | Adds the `ns` namespace layer (independent of the engine; format unchanged) |
 | `0.3.0` | 3 | D-1: sealed storage, epoch-key distribution, signed heads, outbox and restore (D-1 block version 4), and the plaintext-person-partition refusal; see `docs/d1-key-distribution.md` |
+| `0.3.1` | 3 | Additive: a secret store built from a tag, a public loader for a replica's persisted facts, and the Ed25519 types re-exported |
 
 The minimum supported Rust version (MSRV) is **1.94**. Raising it is a
 minor-version change, noted in the commit title, which release-plz turns into the `CHANGELOG.md` entry.
