@@ -21,7 +21,7 @@
 //!
 //! ## Escrow seam
 //! [`RecoveryEscrowProvider`] only ever receives a [`WrappedRecovery`] (an AEAD blob). The trait cannot be handed a
-//! recovery secret, a card or a realm key, so any provider, including a future opt-in Quickring Hosted escrow, is
+//! recovery secret, a card or a realm key, so any provider, including a hosted escrow service, is
 //! zero-knowledge by construction.
 
 use super::crypto::{aead_open, aead_seal, put_lp, random_array};
@@ -413,7 +413,7 @@ impl RecoveryCard {
 /// Where a [`WrappedRecovery`] can be parked off the household's own devices.
 ///
 /// **Zero-knowledge contract:** implementations only ever see AEAD-wrapped blobs. The recovery secret never crosses this
-/// trait, so a hosted provider (the future opt-in Quickring Hosted escrow) learns nothing it could use. Methods take
+/// trait, so a hosted provider learns nothing it could use. Methods take
 /// `&self` so a provider can be a shared network client.
 pub trait RecoveryEscrowProvider: Send + Sync {
     fn store_wrapped_recovery(&self, wrapped: &WrappedRecovery) -> D1Result<()>;
@@ -459,5 +459,28 @@ impl RecoveryEscrowProvider for InMemoryEscrow {
 
     fn delete_wrapped_recovery(&self, id: &[u8; 16]) -> D1Result<bool> {
         Ok(self.blobs.lock().unwrap().remove(id).is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base32_has_exactly_the_characters_the_bits_need_and_reads_back() {
+        // Five bytes are forty bits, exactly eight characters: nothing is added when no bits are left over.
+        assert_eq!(b32_encode(&[0u8; 5]), "AAAAAAAA");
+        assert_eq!(b32_encode(&[0xffu8; 5]), "77777777");
+        assert_eq!(b32_encode(&[]), "");
+        for len in 0..=40usize {
+            let data: Vec<u8> = (0..len)
+                .map(|i| (i as u8).wrapping_mul(37) ^ 0x5a)
+                .collect();
+            let text = b32_encode(&data);
+            assert_eq!(text.len(), (len * 8).div_ceil(5), "{len}");
+            assert_eq!(b32_decode(&text).unwrap(), data, "{len}");
+        }
+        // Padding bits must be zero.
+        assert!(b32_decode("AB").is_err());
     }
 }
