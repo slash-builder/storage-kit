@@ -45,13 +45,16 @@ pub(crate) mod crypto;
 pub mod device;
 pub mod error;
 pub mod grant;
+pub mod head;
 pub mod keys;
+pub mod mutable;
 pub mod pad;
 pub mod partition;
 pub mod recovery;
 pub mod restore;
 pub mod seal;
 pub mod writer;
+pub mod writer_list;
 
 pub use attest::{
     EnrolChallenge, IdentityRoster, SealKeyAttestation, ENROL_CHALLENGE_LEN,
@@ -72,10 +75,17 @@ pub use grant::{
     DeviceKeyring, EpochGrant, GrantOutcome, GrantReport, GrantSpec, OpenedGrant, RevocationEffect,
     GRANT_VERSION, MAX_AUTHENTIC_GRANTS, MAX_CANDIDATE_GRANTS,
 };
+pub use head::{
+    ApplyOutcome, BlockAdded, CasHead, CasMutableStore, Dependency, EpochFloor, FactSet,
+    HeadStatus, InvalidReason, ListAdded, ReadStatus, Snapshot, SyncReport, WriterRemoval,
+    DEFAULT_WAITING_BYTES, DEFAULT_WAITING_CAPACITY, FORK_LIMIT, MAX_AGE_AWAY_SECS,
+    MAX_AGE_HOME_SECS, MAX_UNCHECKED_LISTS, MAX_UNCHECKED_PER_BODY, MAX_UNCHECKED_PER_SERIAL,
+};
 pub use keys::{
     derive_epoch_key_for_tag, derive_partition_tag, derive_realm_wrap_key, random_bytes32,
     DeviceRoot, KDek, KEpoch, KRealm, PartitionTag, RealmWrapKey, PARTITION_TAG_LEN,
 };
+pub use mutable::{CasUpdate, CAS_RECORD_MAX_LEN, CAS_RECORD_MIN_LEN, KEY_ID_LEN, MAX_PARENTS};
 pub use partition::{
     export_partition_bundle, import_partition_bundle, rekey_block, BundleKey, ImportedPartition,
     PartitionBundle, PartitionKind, PartitionState, RotationGrants, MAX_ANSWERED_NONCES,
@@ -91,3 +101,6 @@ pub use restore::{
 };
 pub use seal::{DeviceSealKey, DeviceSealPublic};
 pub use writer::{derive_writer_key, WriterKey, WriterKeyRegistration, WRITER_REGISTRATION_LEN};
+pub use writer_list::{
+    ListStanding, WriterList, MAX_LIST_WRITERS, WRITER_LIST_MAX_LEN, WRITER_LIST_MIN_LEN,
+};
