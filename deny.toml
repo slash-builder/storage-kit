@@ -9,7 +9,7 @@ yanked = "deny"            # a dependency that was yanked is a build we should n
 # error here until the Kit lists it below WITH a reason and a review date, so it can never be silently ignored.
 ignore = [
   # { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml via serde_yaml; replace the YAML dependency before 1.0", },
-  { id = "RUSTSEC-2026-0441", reason = "pin-utils is unmaintained (not a vulnerability). It enters only through aws-smithy-http 0.63, which is what the MSRV-aware lockfile (rust-version 1.88) selects; aws-smithy-http releases that no longer use it need Rust 1.94. Reviewed 2026-11-16; re-review by 2027-02-16 or when the MSRV is raised, and drop this entry then.", },
+  { id = "RUSTSEC-2026-0441", reason = "pin-utils is unmaintained (not a vulnerability). It enters only through aws-smithy-http 0.63, which the lockfile still selects. Re-review by 2027-02-16 or when aws-smithy-http no longer needs it, and drop this entry then.", },
 ]
 
 [licenses]
@@ -33,6 +33,11 @@ allow = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+deny = [
+  # RUSTSEC-2026-0620: curve25519-dalek 1.1.0 through 5.0.0 (AVX-512 backend), fixed in 5.1.0. Cargo unifies only
+  # within a semver-major, so a dependency on 4.x would be resolved as a SEPARATE copy; this ban catches that.
+  { name = "curve25519-dalek", version = "<5.1.0", reason = "RUSTSEC-2026-0620: fixed in 5.1.0" },
+]
 
 [sources]
 unknown-registry = "deny"  # only crates.io: a public crate cannot depend on a private registry

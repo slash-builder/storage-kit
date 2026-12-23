@@ -1,6 +1,6 @@
 [package]
 name = "slashbuilder-storage-kit"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.94"
 description = "Content-addressed binary storage engine for the SlashBuilder Kit ecosystem: BLAKE3 addressing, recursive fragmentation, Zstd packfiles, per-partition dedup, and async local, S3 and HTTP backends"
@@ -31,25 +31,38 @@ serde_json = "1.0"
 tokio = { version = "1", features = ["rt", "macros", "io-util", "fs", "sync"] }
 async-trait = "0.1"
 thiserror = "2.0"
-# `partition.json`'s `created_at`: an RFC 3339 UTC timestamp (whole seconds), stored as a `String`. `time` replaced `chrono`
-# (DJ ruling 2A, 2026-12-14); only `std` (for `now_utc`) and `formatting` are enabled.
+# `partition.json`'s `created_at`: an RFC 3339 UTC timestamp (whole seconds), stored as a `String`, made with `time`
+# in place of `chrono`; only `std` (for `now_utc`) and `formatting` are enabled.
 time = { version = "0.3", default-features = false, features = ["std", "formatting"] }
 
-# --- D-1 encrypted blocks + signed CAS mutable store (`storage_kit::d1`, additive; spec 2026-12-14) ---
-# `curve25519-dalek` must NEVER resolve below 5.x (RUSTSEC-2026-0620): ed25519-dalek 3 pulls 5.x. For that reason there is
-# no x25519 dependency: device key wrapping is symmetric (per-device wrap secret + K_epoch), see `d1::block`.
+# --- D-1 encrypted blocks + signed CAS mutable store (`storage_kit::d1`) ---
+# RUSTSEC-2026-0620 affects `curve25519-dalek` 1.1.0 through 5.0.0 on the AVX-512 backend and is fixed in 5.1.0 (the
+# advisory says the x-only multiplication X25519 uses is not affected). The floor below is therefore `>= 5.1.0`: it is a
+# direct requirement on our own resolution only: Cargo unifies requirements within a semver-major, so it does NOT stop
+# another dependency from pulling in a separate 4.x copy (`hpke` 0.12 -> `x25519-dalek` 2 would). That is what the
+# `[bans]` entry in deny.toml catches. The crate's one use of the curve API is the strict Ed25519 point decoder in
+# `d1::crypto`; this line also constrains resolution.
+curve25519-dalek = { version = ">=5.1.0, <6", default-features = false }
+# Device key distribution is asymmetric: the steward HPKE-seals a per-partition epoch key to each device's X25519 public
+# key (see `hpke` below and docs/d1-key-distribution.md).
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
-chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 zeroize = { version = "1", features = ["derive"] }
 getrandom = "0.2"
 base64 = "0.22"
+# RFC 9180 HPKE for handing a per-partition epoch key to a device's X25519 public key (`d1::seal`). The same crate and
+# suite other Kits use for sealing, so there is one HPKE implementation. 0.15 sits on
+# `curve25519-dalek` 5 / `x25519-dalek` 3 and `rand_core` 0.10, the generation `ed25519-dalek` 3 already pulls in, so no
+# second dalek enters the tree. Only the X25519 KEM and the ChaCha20-Poly1305 AEAD are enabled; the library rejects an
+# all-zero DH output. See docs/d1-key-distribution.md.
+hpke = { version = "=0.15.3", default-features = false, features = ["x25519", "chacha", "alloc", "getrandom"] }
 
 # Cloud transport backends are feature-gated. `default = ["s3", "http"]` below keeps existing consumers unaffected; a
 # local-only consumer sets `default-features = false` to link neither cloud transport, which pulls in no
 # aws-sdk-s3/aws-config/reqwest/hyper at all. `bytes` is only used by `S3Backend`, so it rides the `s3` feature.
 # aws-sdk-s3 with its default features off. The defaults add a legacy connector (hyper 0.14 / rustls 0.21 / h2 0.3) that
 # carries open RustSec advisories and is not the connector `aws-config` selects, and `sigv4a` (multi-region access point
-# signing, which this crate does not use) pulls in vulnerable `crypto-bigint` versions under the MSRV-pinned lockfile.
+# signing, which this crate does not use) pulls in `crypto-bigint` versions that carry open advisories under the MSRV-pinned lockfile.
 # `default-https-client` is the rustls 0.23 client `aws-config` also uses.
 aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "http-1x"], optional = true }
 aws-config = { version = "1", features = ["behavior-version-latest"], optional = true }
@@ -90,6 +103,18 @@ ns = ["dep:cap-std", "dep:cap-fs-ext", "dep:unicode-normalization", "dep:cap-pri
 # Exposes `ns::conformance`, the suite a backend author runs against their own `Backend`. Needs `ns`.
 conformance = ["ns"]
 
+# Exposes `d1::EpochGrant::issue_for_tests`, which seals any key under any (tag, partition name) pair to any recipient with none
+# of the steward's checks. For this crate's own integration tests and for conformance code; not in the default features, not
+# part of the stable API, and absent from a default build (the doc tests on `EpochGrant` fail to compile a call to it then).
+test-support = []
+# WARNING: Cargo unifies features across a whole dependency graph. If any crate in a binary's graph enables `test-support`
+# on this crate, `d1::EpochGrant::issue_for_tests`, `d1::CasUpdate::sign` and `d1::CasUpdate::sign_as_writer` exist in that
+# whole binary. It must appear only in `[dev-dependencies]` (or on a command line that runs tests), never in a
+# `[dependencies]` or `[build-dependencies]` table of anything that ships. `tests/d1_test_support_gate.rs` scans every
+# `Cargo.toml` in this repository for it.
+# `test-support` also exposes `d1::CasUpdate::sign` and `sign_as_writer`, which sign a record with no write counter and no
+# restore gate; a device signs only through `d1::Outbox`.
+
 # docs.rs builds the default features only; the intra-doc links to `ns::conformance` need the feature that compiles it.
 [package.metadata.docs.rs]
 features = ["conformance"]
@@ -104,3 +129,12 @@ slashbuilder-spec-kit = "0.1"
 # Only `tests/ns_watch_fdlimit.rs` uses it, to lower RLIMIT_NOFILE for one test binary. Already in the lockfile.
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"
+
+# The head rule's tests run every delivery order of small universes, each fact verified with real signatures. The three
+# crates below do that work; optimising only them keeps `cargo test` fast without changing any other build setting.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.blake3]
+opt-level = 3
