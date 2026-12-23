@@ -35,6 +35,8 @@ pub mod partition;
 pub mod recovery;
 pub mod secrets;
 
+pub mod seal;
+
 pub use block::{D1Block, RealmWrap, WrappedDeviceKey};
 pub use error::{D1Error, D1Result};
 pub use keys::{
@@ -51,3 +53,5 @@ pub use recovery::{
     STANDALONE_QR_PREFIX, WRAPPED_VERSION,
 };
 pub use secrets::SecretStore;
+
+pub use seal::{DeviceSealKey, DeviceSealPublic};
