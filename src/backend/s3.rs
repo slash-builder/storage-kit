@@ -40,6 +40,21 @@ impl S3Backend {
     /// A backend for the partition `target` names ([`ReplicationTarget`]: checked before it is built, so a plaintext
     /// partition that must be sealed never gets one). For a **sealed** partition `put` stores only a well-formed D-1 block
     /// of the partition's tag, and checks it before any request is made; presigned PUT URLs are refused.
+    ///
+    /// `client` is built by the caller, with the HTTP client (and so the TLS stack) the caller chooses: this crate enables none
+    /// in `aws-sdk-s3`, and does not use `aws-config`. **TLS is the client's job**, and this backend accepts an `http://`
+    /// endpoint if it is given one. A sealed partition only sends D-1 blocks (ciphertext, checked before any request); for an
+    /// unsealed partition use an `https` endpoint and a client that verifies certificates. A client with no HTTP client (a
+    /// bare `aws_sdk_s3::Config::builder()`) fails every request with [`StorageError::Backend`].
+    ///
+    /// The recommended way to build the client is `aws-config`, a dependency of your crate and not of this one (its default
+    /// HTTPS client brings in `aws-lc`; a consumer whose policy denies that supplies a `ring`-based `http_client(...)` instead):
+    ///
+    /// ```ignore
+    /// let sdk_config = aws_config::defaults(aws_config::BehaviorVersion::latest()).load().await;
+    /// let client = aws_sdk_s3::Client::new(&sdk_config);
+    /// let backend = S3Backend::new(client, "my-bucket", "prefix", &target);
+    /// ```
     pub fn new(
         client: aws_sdk_s3::Client,
         bucket: impl Into<String>,

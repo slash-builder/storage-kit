@@ -48,6 +48,7 @@ frozen.
 | `0.2.1` | 3 | Adds the `ns` namespace layer (independent of the engine; format unchanged) |
 | `0.3.0` | 3 | D-1: sealed storage, epoch-key distribution, signed heads, outbox and restore (D-1 block version 4), and the plaintext-person-partition refusal; see `docs/d1-key-distribution.md` |
 | `0.3.1` | 3 | Additive: a secret store built from a tag, a public loader for a replica's persisted facts, and the Ed25519 types re-exported |
+| `0.4.0` | 3 | The storage engine is the `engine` feature (default-on); `default-features = false` is `d1` alone |
 
 The minimum supported Rust version (MSRV) is **1.94**. Raising it is a
 minor-version change, noted in the commit title, which release-plz turns into the `CHANGELOG.md` entry.
@@ -168,23 +169,62 @@ from and this crate owns no manifest type.
 
 ```toml
 [dependencies]
-slashbuilder-storage-kit = { version = "0.2", default-features = false, features = ["s3"] }
+slashbuilder-storage-kit = { version = "0.4", default-features = false, features = ["engine", "s3"] }
 ```
 
-- `s3` (default-on) — pulls in `aws-sdk-s3`/`aws-config`/`bytes` and
-  compiles `backend::S3Backend`.
-- `http` (default-on) — pulls in `reqwest` and compiles
+- `engine` (default-on) — the content-addressing storage engine: partitions and
+  their records, packfiles, FastCDC chunking, fragment trees, Zstd, `LocalBackend`,
+  `PartitionStore` and `ReplicationTarget`, and the root items that name them (the list is in the
+  crate docs). Without it (`default-features = false`) the crate is the `d1` module and links none of
+  the engine's crates, `zstd-sys` among them.
+- `s3` (default-on) — implies `engine`; pulls in `aws-sdk-s3` (its types, with no HTTP client) and `bytes` and
+  compiles `backend::S3Backend`. `S3Backend::new` takes the `aws_sdk_s3::Client` you build, with the HTTP client
+  and TLS stack you choose (`Config::builder().http_client(...)`); the crate links no `aws-config` and no `aws-lc`.
+  The client is also what protects the connection: see [Building the S3 client](#building-the-s3-client).
+- `http` (default-on) — implies `engine`; pulls in `reqwest` and compiles
   `backend::HttpBackend`.
 - `ns` (default-on) — the [namespace layer](#namespace-layer-ns), which adds
   `cap-std`, `cap-fs-ext` and `unicode-normalization` (plus `cap-primitives` on Windows).
 - `conformance` — exposes `ns::conformance`, the suite a backend author runs.
 
-`default = ["s3", "http", "ns"]`, so existing consumers see no change with no
+`default = ["engine", "s3", "http", "ns"]`, so existing consumers see no change with no
 action beyond the new `ns` module: 3 direct crates (`cap-std`, `cap-fs-ext`, `unicode-normalization`; 4 on Windows with `cap-primitives`) and about 11 added
 packages in the lockfile, none of them network or async crates (opt out with `default-features = false`). A local-only consumer (no cloud transport, `PartitionStore` /
-`LocalBackend` only) can build with `default-features = false` to link
-neither cloud SDK. `LocalBackend` itself is always compiled — it has no
-cloud dependency.
+`LocalBackend` only) can build with `default-features = false, features = ["engine"]` to link
+neither cloud SDK. `LocalBackend` itself is part of `engine` — it has no
+cloud dependency. A consumer of `d1` alone uses `default-features = false` with no features.
+
+## Building the S3 client
+
+`S3Backend::new` takes an `aws_sdk_s3::Client` that you build, so the HTTP client, the TLS stack, the credentials and the
+endpoint are yours. This crate enables no HTTP client in `aws-sdk-s3` and does not use `aws-config`. The recommended way is
+`aws-config`, which loads the credential chain and gives the SDK its verifying HTTPS client; add both crates to your own
+`Cargo.toml`. Note that `aws-config`'s default HTTPS client brings in `aws-lc`, the stack this crate no longer links and the
+BenixOS dependency policy denies; a consumer bound by that policy builds the client with `http_client(...)` on a `ring`-based
+rustls connector instead:
+
+```rust,ignore
+// Not compiled here: aws-config is a dependency of your crate, not of this one.
+let sdk_config = aws_config::defaults(aws_config::BehaviorVersion::latest())
+    .load()
+    .await;
+let client = aws_sdk_s3::Client::new(&sdk_config);
+let backend = storage_kit::S3Backend::new(client, "my-bucket", "prefix", &target);
+```
+
+For an S3-compatible store with its own endpoint, build the client from `aws_sdk_s3::config::Builder::from(&sdk_config)` and set
+`endpoint_url("https://...")`.
+
+TLS is the client's job, not this crate's, and `S3Backend` accepts an `http://` endpoint if you give it one:
+
+- A **sealed** partition only ever sends D-1 blocks, which are ciphertext, and checks each block before any request, so the
+  contents stay confidential on any connection. The object keys, the sizes, the access key id and any session token your client
+  signs with still cross the connection (the secret key does not), so use `https` for those too.
+- An **unsealed** partition (a service's plaintext partition) sends its bytes as they are: use an `https` endpoint and a client that verifies
+  certificates, which the `aws-config` default client does. A client built with a custom connector that skips verification, or
+  an `http://` endpoint, exposes the contents.
+- A client built directly with `aws_sdk_s3::Config::builder()` and no `http_client(...)` has no HTTP client at all: every request
+  fails with `StorageError::Backend`.
 
 ## Namespace layer (`ns`)
 

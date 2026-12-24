@@ -1,6 +1,7 @@
 //! The sealed-partition gate on the storage engine: a sealed partition's id is its D-1 tag, only a block of that tag is
 //! stored in it, and a person partition and the stewardship partition are never plaintext. One test for each row of the
 //! gate: `create`, `open` and `copy_partition_record` (which read the record), `put` and `put_raw`, and the manifests.
+#![cfg(feature = "engine")]
 
 use storage_kit::d1::{D1Block, KEpoch, PartitionTag};
 use storage_kit::packfile::{Codec, EntryMeta};

@@ -21,7 +21,7 @@
 
 // `http` and `s3` are feature-gated (A4, standalone-first partitions,
 // 2026-09-22): both cloud transports pull in real network-client
-// dependencies (`reqwest`, `aws-sdk-s3`/`aws-config`), so a local-only
+// dependencies (`reqwest`, `aws-sdk-s3`), so a local-only
 // consumer can build with `default-features = false` and link neither.
 // `local` stays unconditional — it has no cloud dependency and is the
 // default, no-network reference backend.
