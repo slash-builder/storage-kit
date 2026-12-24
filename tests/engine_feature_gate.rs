@@ -7,9 +7,13 @@
 //! items are not there (they run in a build without the feature).
 //!
 //! The metadata checks need no registry. The closure checks run `cargo tree --offline`, which needs the registry cache that
-//! a build has already filled; where that cache is empty (an offline sandbox) they say so and skip. A failure for any other
-//! reason, and any wrong answer from metadata or a closure that was read, fails the test.
+//! a build has already filled. Where that cache falls short they read the graph with the network on CI and fail if they cannot,
+//! and skip, with a message, anywhere else (an offline sandbox); see `tests/graph_support/mod.rs`. A failure for any other reason,
+//! and any wrong answer from metadata or a closure that was read, fails the test.
 
+mod graph_support;
+
+use graph_support::closure;
 use std::collections::BTreeSet;
 
 fn cargo() -> std::process::Command {
@@ -113,45 +117,6 @@ fn the_features_that_name_engine_items_imply_the_engine() {
     }
 }
 
-/// The names of the normal and build dependencies of this package with the given features, or `None` when `cargo tree`
-/// could not read the dependency graph because it is offline and the registry cache is missing a crate. Any other failure
-/// panics.
-fn closure(args: &[&str]) -> Option<BTreeSet<String>> {
-    let out = cargo()
-        .args([
-            "tree",
-            "-e",
-            "normal,build",
-            "--prefix",
-            "none",
-            "--offline",
-            "--manifest-path",
-        ])
-        .arg(manifest_path())
-        .args(args)
-        .output()
-        .expect("run cargo tree");
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if stderr.to_lowercase().contains("offline") {
-            eprintln!(
-                "SKIPPED: cargo tree --offline cannot read the dependency graph of {args:?} (the registry cache is empty): {}",
-                stderr.lines().next().unwrap_or_default()
-            );
-            return None;
-        }
-        panic!("cargo tree failed: {stderr}");
-    }
-    Some(
-        String::from_utf8(out.stdout)
-            .unwrap()
-            .lines()
-            .filter_map(|l| l.split_whitespace().next())
-            .map(str::to_string)
-            .collect(),
-    )
-}
-
 #[test]
 fn a_build_without_default_features_links_none_of_the_engine_and_no_native_zstd() {
     let Some(without) = closure(&["--no-default-features"]) else {
@@ -168,8 +133,9 @@ fn a_build_without_default_features_links_none_of_the_engine_and_no_native_zstd(
         assert!(without.contains(*name), "{name} is missing");
     }
     // With the feature the same names are there: the check above can fail.
-    let with = closure(&["--no-default-features", "--features", "engine"])
-        .expect("the closure with the engine reads when the one without it did");
+    let Some(with) = closure(&["--no-default-features", "--features", "engine"]) else {
+        return;
+    };
     for name in ENGINE_ONLY.iter().chain(["zstd-sys"].iter()) {
         assert!(
             with.contains(*name),
@@ -177,8 +143,9 @@ fn a_build_without_default_features_links_none_of_the_engine_and_no_native_zstd(
         );
     }
     // The network backends bring the engine with them.
-    let s3 = closure(&["--no-default-features", "--features", "s3"])
-        .expect("the closure with s3 reads when the one without it did");
+    let Some(s3) = closure(&["--no-default-features", "--features", "s3"]) else {
+        return;
+    };
     assert!(s3.contains("zstd-sys"));
 }
 

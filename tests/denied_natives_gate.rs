@@ -6,10 +6,13 @@
 //! `security-framework` through `rustls-native-certs`. The `http` feature's `reqwest` is on `rustls` with `ring`. This test
 //! reads the closure the way `cargo tree -e normal,build --all-features --target all` prints it, so a dependency or a feature
 //! that brings one of these crates back fails here, on a host where the crate is not even built. (Dev-dependencies are not
-//! part of the closure: nothing a consumer links.) It needs the registry cache a build has filled and skips, with a message,
-//! where `cargo tree --offline` cannot read the graph for want of it.
+//! part of the closure: nothing a consumer links.) Reading the graph for every target needs crates that a build on one host does
+//! not download: on CI the test reads it with the network when the offline cache falls short, and fails if it cannot (see
+//! `tests/graph_support/mod.rs`); elsewhere it skips, with a message, where `cargo tree --offline` cannot read the graph.
 
-use std::collections::BTreeSet;
+mod graph_support;
+
+use graph_support::closure;
 
 /// The names the policy denies outright for TLS and crypto backends, plus the crate through which the SDK's client reaches
 /// `security-framework` on macOS. (`zstd-sys` is the engine's: `tests/engine_feature_gate.rs` holds it to the `engine` feature.)
@@ -29,44 +32,6 @@ const DENIED: [&str; 14] = [
     "rustls-native-certs",
     "aws-config",
 ];
-
-/// The crates of the closure, or `None` when `cargo tree` could not read the graph offline. Any other failure panics.
-fn closure(args: &[&str]) -> Option<BTreeSet<String>> {
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let out = std::process::Command::new(cargo)
-        .args([
-            "tree",
-            "-e",
-            "normal,build",
-            "--prefix",
-            "none",
-            "--offline",
-            "--manifest-path",
-        ])
-        .arg(format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR")))
-        .args(args)
-        .output()
-        .expect("run cargo tree");
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if stderr.to_lowercase().contains("offline") {
-            eprintln!(
-                "SKIPPED: cargo tree --offline cannot read the dependency graph of {args:?} (the registry cache is empty): {}",
-                stderr.lines().next().unwrap_or_default()
-            );
-            return None;
-        }
-        panic!("cargo tree failed: {stderr}");
-    }
-    Some(
-        String::from_utf8(out.stdout)
-            .unwrap()
-            .lines()
-            .filter_map(|l| l.split_whitespace().next())
-            .map(str::to_string)
-            .collect(),
-    )
-}
 
 #[test]
 fn no_denied_tls_or_crypto_backend_is_in_the_closure_on_any_target() {
