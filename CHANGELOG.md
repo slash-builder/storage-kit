@@ -10,7 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.4.0](https://github.com/slash-builder/storage-kit/compare/v0.3.1...v0.4.0) - 2026-12-24
 
-Breaking for `default-features = false` users of the engine; nothing changes with default features.
+Breaking in two places: for `default-features = false` users of the engine, and for users of `S3Backend` who relied on the
+HTTP client the SDK ships. `S3Backend`'s API and behaviour are unchanged.
 
 ### Changed (breaking)
 
@@ -22,13 +23,25 @@ Breaking for `default-features = false` users of the engine; nothing changes wit
   `PartitionSpec`, `ReplicationTarget`, `RetentionClass`, `Subject`, `SubjectKind`, `packfile`, `list_partitions`,
   `ImmutableStore`, `MutableStore` and `PartitionStore`. The features `s3` and `http` now imply `engine`.
 - To keep the 0.3 behaviour with `default-features = false`, add the feature:
-  `slashbuilder-storage-kit = { version = "0.4", default-features = false, features = ["engine"] }`. Default-feature users
-  change nothing.
+  `slashbuilder-storage-kit = { version = "0.4", default-features = false, features = ["engine"] }`.
+- The `s3` feature no longer enables an HTTP client for the AWS SDK, and no longer depends on `aws-config`. `S3Backend::new`
+  takes an `aws_sdk_s3::Client` that the caller builds, so the crate needs the SDK's types and nothing that makes a
+  connection: the SDK's default client is built on `aws-lc` (`aws-lc-sys`, which needs cmake, C and assembly) and, on macOS, on
+  `security-framework`, and neither is in the closure now. The caller's client carries its own HTTP client and TLS stack
+  (`aws_sdk_s3::Config::builder().http_client(...)`). To get the 0.3 client back, depend on `aws-config` and `aws-sdk-s3`
+  yourself with their default features (the same SDK client) and pass its `Client` to `S3Backend::new`. A consumer that
+  built its client from `aws-config` needs no change but to list `aws-config` itself, which it had to do to call it.
+  A client built with no HTTP client now fails each request with the SDK's "no HTTP client" error, which `S3Backend` returns as
+  `StorageError::Backend`.
 
 ### Added
 
 - A consumer of `d1` alone (`default-features = false`) no longer builds `zstd`, `zstd-sys` (a native crate), `fastcdc`,
   `memmap2`, `tokio`, `async-trait`, `serde`, `serde_json` or `time`: 50 crates in the dependency closure instead of 74.
+- The dependency closure with every feature on, on every target, has no `aws-lc-sys`, `aws-lc-rs`, `security-framework`,
+  `security-framework-sys`, `rustls-native-certs` or `aws-config`. `http` is on `rustls` with `ring`, as before. The crates
+  with native code that remain are `blake3` and `ring` always, `zstd-sys` under `engine` (the Zstd packfile format), and
+  `linux-raw-sys` on Linux.
 
 ## [0.3.1](https://github.com/slash-builder/storage-kit/compare/v0.3.0...v0.3.1) - 2026-12-23
 

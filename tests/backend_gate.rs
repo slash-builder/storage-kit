@@ -189,7 +189,7 @@ fn the_target_of_a_stored_partition_follows_its_record_and_its_local_binding() {
 }
 
 /// A port nothing listens on: a request that is made fails to connect.
-#[cfg(any(feature = "http", feature = "s3"))]
+#[cfg(feature = "http")]
 fn closed_port() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.local_addr().unwrap().port()
@@ -287,12 +287,15 @@ mod s3 {
     use std::time::Duration;
     use storage_kit::S3Backend;
 
+    /// A client with no HTTP client, which is how this crate leaves it: the caller of `S3Backend::new` brings its own. A request
+    /// is refused inside the SDK before it leaves the process, so it comes back as a `StorageError::Backend`; the tests below
+    /// tell a refusal made by this crate (before any request) from that error.
     fn client() -> aws_sdk_s3::Client {
         let conf = aws_sdk_s3::Config::builder()
             .behavior_version(BehaviorVersion::latest())
             .region(Region::new("us-east-1"))
             .credentials_provider(Credentials::new("id", "secret", None, None, "test"))
-            .endpoint_url(format!("http://127.0.0.1:{}", closed_port()))
+            .endpoint_url("http://127.0.0.1:9")
             .force_path_style(true)
             .retry_config(aws_sdk_s3::config::retry::RetryConfig::disabled())
             .build();
@@ -319,7 +322,7 @@ mod s3 {
             b.put(&block(PartitionId::from_tag(&tag(2)), b"x")).await,
             Err(StorageError::PartitionBoundary(_))
         ));
-        // Its own block passes the check and fails at the transport (`has` and the request are made, and cannot connect).
+        // Its own block passes the check and fails in the SDK (there is no HTTP client to send the request with).
         assert!(matches!(
             b.put(&block(id, b"x")).await,
             Err(StorageError::Backend(_))

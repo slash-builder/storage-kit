@@ -177,8 +177,9 @@ slashbuilder-storage-kit = { version = "0.4", default-features = false, features
   `PartitionStore` and `ReplicationTarget`, and the root items that name them (the list is in the
   crate docs). Without it (`default-features = false`) the crate is the `d1` module and links none of
   the engine's crates, `zstd-sys` among them.
-- `s3` (default-on) — implies `engine`; pulls in `aws-sdk-s3`/`aws-config`/`bytes` and
-  compiles `backend::S3Backend`.
+- `s3` (default-on) — implies `engine`; pulls in `aws-sdk-s3` (its types, with no HTTP client) and `bytes` and
+  compiles `backend::S3Backend`. `S3Backend::new` takes the `aws_sdk_s3::Client` you build, with the HTTP client
+  and TLS stack you choose (`Config::builder().http_client(...)`); the crate links no `aws-config` and no `aws-lc`.
 - `http` (default-on) — implies `engine`; pulls in `reqwest` and compiles
   `backend::HttpBackend`.
 - `ns` (default-on) — the [namespace layer](#namespace-layer-ns), which adds

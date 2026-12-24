@@ -58,15 +58,19 @@ base64 = "0.22"
 # all-zero DH output. See docs/d1-key-distribution.md.
 hpke = { version = "=0.15.3", default-features = false, features = ["x25519", "chacha", "alloc", "getrandom"] }
 
-# Cloud transport backends are feature-gated. `default = ["s3", "http"]` below keeps existing consumers unaffected; a
-# local-only consumer sets `default-features = false` to link neither cloud transport, which pulls in no
-# aws-sdk-s3/aws-config/reqwest/hyper at all. `bytes` is only used by `S3Backend`, so it rides the `s3` feature.
-# aws-sdk-s3 with its default features off. The defaults add a legacy connector (hyper 0.14 / rustls 0.21 / h2 0.3) that
-# carries open RustSec advisories and is not the connector `aws-config` selects, and `sigv4a` (multi-region access point
-# signing, which this crate does not use) pulls in `crypto-bigint` versions that carry open advisories under the MSRV-pinned lockfile.
-# `default-https-client` is the rustls 0.23 client `aws-config` also uses.
-aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "http-1x"], optional = true }
-aws-config = { version = "1", features = ["behavior-version-latest"], optional = true }
+# Cloud transport backends are feature-gated. `default = ["engine", "s3", "http", "ns"]` below keeps existing consumers
+# unaffected; a local-only consumer sets `default-features = false` to link neither cloud transport, which pulls in no
+# aws-sdk-s3/reqwest/hyper at all. `bytes` is only used by `S3Backend`, so it rides the `s3` feature.
+# `S3Backend` is given an `aws_sdk_s3::Client` by its caller and builds none itself, so this crate needs the SDK's types and
+# nothing that makes a connection: aws-sdk-s3 is here with its default features off and WITHOUT `default-https-client`, which
+# would add a TLS stack on `aws-lc` (`aws-lc-sys`: cmake, C and assembly) and, on macOS, `security-framework` through
+# `rustls-native-certs`. The caller picks the HTTP client for its client (`ClientBuilder::http_client`) and so its own TLS
+# stack. The other defaults stay off for the reasons they always did: the legacy connector (hyper 0.14 / rustls 0.21 / h2 0.3)
+# carries open RustSec advisories, and `sigv4a` (multi-region access point signing, which this crate does not use) pulls in
+# `crypto-bigint` versions that carry open advisories under the MSRV-pinned lockfile. `rt-tokio` is the SDK's tokio sleep and
+# `ByteStream` support (tokio is already in the engine); `http-1x` is the `http` 1.x types the SDK's API uses.
+# `aws-config` is not here: nothing in this crate calls it (the caller loads its own configuration).
+aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "http-1x"], optional = true }
 reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls"], default-features = false, optional = true }
 bytes = { version = "1", optional = true }
 
@@ -97,8 +101,9 @@ default = ["engine", "s3", "http", "ns"]
 # `default-features = false` a consumer gets `d1` (sealing, grants, the outbox, signed records, the secret store) and none of
 # the engine's dependencies (no `zstd-sys`). See CHANGELOG.md for the list of what the feature switches on.
 engine = ["dep:fastcdc", "dep:zstd", "dep:memmap2", "dep:serde", "dep:serde_json", "dep:tokio", "dep:async-trait", "dep:time"]
-# S3 / S3-compatible (Wasabi, B2, R2, MinIO) transport backend (a backend of the engine).
-s3 = ["engine", "dep:aws-sdk-s3", "dep:aws-config", "dep:bytes"]
+# S3 / S3-compatible (Wasabi, B2, R2, MinIO) transport backend (a backend of the engine). It brings the SDK's types and no HTTP
+# client: the caller's `aws_sdk_s3::Client` carries its own.
+s3 = ["engine", "dep:aws-sdk-s3", "dep:bytes"]
 # HTTP(S) transport backend (talks to a Refraction server or similar; a backend of the engine).
 http = ["engine", "dep:reqwest"]
 # The namespace layer: one path-addressed tree over mounted backends (`HostDir`, `Memory`), with a polling watcher.

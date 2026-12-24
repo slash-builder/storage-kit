@@ -40,6 +40,9 @@ impl S3Backend {
     /// A backend for the partition `target` names ([`ReplicationTarget`]: checked before it is built, so a plaintext
     /// partition that must be sealed never gets one). For a **sealed** partition `put` stores only a well-formed D-1 block
     /// of the partition's tag, and checks it before any request is made; presigned PUT URLs are refused.
+    ///
+    /// `client` is built by the caller, with the HTTP client (and so the TLS stack) the caller chooses: this crate enables none
+    /// in `aws-sdk-s3`, and does not use `aws-config`.
     pub fn new(
         client: aws_sdk_s3::Client,
         bucket: impl Into<String>,
