@@ -54,7 +54,7 @@
 //!    features respectively — still frozen names/shapes when the feature
 //!    is enabled, just not unconditionally compiled. The same holds for
 //!    the [`ns`] module (feature `ns`): additive, and outside the frozen
-//!    engine surface described here. `default = ["s3", "http", "ns"]`
+//!    engine surface described here. `default = ["engine", "s3", "http", "ns"]`
 //!    means every consumer that hasn't opted out with
 //!    `default-features = false` sees the engine unchanged (and gains
 //!    the `ns` module and its three small direct dependencies).

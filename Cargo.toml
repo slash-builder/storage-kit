@@ -102,9 +102,10 @@ s3 = ["engine", "dep:aws-sdk-s3", "dep:aws-config", "dep:bytes"]
 # HTTP(S) transport backend (talks to a Refraction server or similar; a backend of the engine).
 http = ["engine", "dep:reqwest"]
 # The namespace layer: one path-addressed tree over mounted backends (`HostDir`, `Memory`), with a polling watcher.
-# `--no-default-features --features ns` drops the cloud backends (`s3`, `http`: no aws, reqwest or hyper) but NOT the engine's local
-# dependencies (blake3, zstd, tokio, time, ...), which are still unconditional in this package. The `ns` code itself uses none of them
-# (`tests/ns_independence.rs` enforces that), so gating them behind a `cas` feature later is mechanical. Decision of 2026-11-23: ungated for now.
+# It does not need the engine: `--no-default-features --features ns` is `d1` plus the namespace layer, with no cloud backend
+# (`s3`, `http`: no aws, reqwest or hyper) and none of the engine's dependencies (no zstd, tokio, time, ...). `ns` must not
+# imply `engine`: `tests/ns_independence.rs` checks that `src/ns` uses none of the engine, and `tests/engine_feature_gate.rs`
+# checks that `ns` pulls in no engine dependency.
 ns = ["dep:cap-std", "dep:cap-fs-ext", "dep:unicode-normalization", "dep:cap-primitives"]
 # Exposes `ns::conformance`, the suite a backend author runs against their own `Backend`. Needs `ns`.
 conformance = ["ns"]
@@ -129,7 +130,8 @@ features = ["conformance"]
 tokio = { version = "1", features = ["full", "test-util"] }
 tempfile = "3"
 pretty_assertions = "1.4"
-# `tests/d1_test_support_gate.rs` reads `cargo metadata` JSON; the library needs `serde_json` only with the `engine` feature.
+# `tests/d1_test_support_gate.rs` and `tests/engine_feature_gate.rs` read `cargo metadata` JSON, and the d1 vector tests
+# (`tests/d1_cas_record.rs`, `tests/d1_writer_list.rs`) read their JSON vectors; the library needs `serde_json` only with the `engine` feature.
 serde_json = "1.0"
 # The conformance suite in tests/conformance.rs imports the frozen `conformance::{Case, run_suite}` harness from
 # `slashbuilder-spec-kit` on crates.io; the library is still imported as `spec_kit`.

@@ -5,6 +5,10 @@
 //! engine items imply it, and a build with `default-features = false` links none of the engine's crates (in particular no
 //! `zstd-sys`, a native crate). The compile-time side is in the doc tests of `src/lib.rs`: without the feature the engine's
 //! items are not there (they run in a build without the feature).
+//!
+//! The metadata checks need no registry. The closure checks run `cargo tree --offline`, which needs the registry cache that
+//! a build has already filled; where that cache is empty (an offline sandbox) they say so and skip. A failure for any other
+//! reason, and any wrong answer from metadata or a closure that was read, fails the test.
 
 use std::collections::BTreeSet;
 
@@ -109,8 +113,10 @@ fn the_features_that_name_engine_items_imply_the_engine() {
     }
 }
 
-/// The names of the normal and build dependencies of this package with the given features.
-fn closure(args: &[&str]) -> BTreeSet<String> {
+/// The names of the normal and build dependencies of this package with the given features, or `None` when `cargo tree`
+/// could not read the dependency graph because it is offline and the registry cache is missing a crate. Any other failure
+/// panics.
+fn closure(args: &[&str]) -> Option<BTreeSet<String>> {
     let out = cargo()
         .args([
             "tree",
@@ -125,22 +131,32 @@ fn closure(args: &[&str]) -> BTreeSet<String> {
         .args(args)
         .output()
         .expect("run cargo tree");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout)
-        .unwrap()
-        .lines()
-        .filter_map(|l| l.split_whitespace().next())
-        .map(str::to_string)
-        .collect()
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.to_lowercase().contains("offline") {
+            eprintln!(
+                "SKIPPED: cargo tree --offline cannot read the dependency graph of {args:?} (the registry cache is empty): {}",
+                stderr.lines().next().unwrap_or_default()
+            );
+            return None;
+        }
+        panic!("cargo tree failed: {stderr}");
+    }
+    Some(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.split_whitespace().next())
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 #[test]
 fn a_build_without_default_features_links_none_of_the_engine_and_no_native_zstd() {
-    let without = closure(&["--no-default-features"]);
+    let Some(without) = closure(&["--no-default-features"]) else {
+        return;
+    };
     for name in ENGINE_ONLY.iter().chain(["zstd-sys", "zstd-safe"].iter()) {
         assert!(!without.contains(*name), "{name} is in the closure");
     }
@@ -152,7 +168,8 @@ fn a_build_without_default_features_links_none_of_the_engine_and_no_native_zstd(
         assert!(without.contains(*name), "{name} is missing");
     }
     // With the feature the same names are there: the check above can fail.
-    let with = closure(&["--no-default-features", "--features", "engine"]);
+    let with = closure(&["--no-default-features", "--features", "engine"])
+        .expect("the closure with the engine reads when the one without it did");
     for name in ENGINE_ONLY.iter().chain(["zstd-sys"].iter()) {
         assert!(
             with.contains(*name),
@@ -160,6 +177,73 @@ fn a_build_without_default_features_links_none_of_the_engine_and_no_native_zstd(
         );
     }
     // The network backends bring the engine with them.
-    let s3 = closure(&["--no-default-features", "--features", "s3"]);
+    let s3 = closure(&["--no-default-features", "--features", "s3"])
+        .expect("the closure with s3 reads when the one without it did");
     assert!(s3.contains("zstd-sys"));
+}
+
+/// Every feature and every dependency that switching `name` on switches on, through other features (`dep:x`, `x/feat` and
+/// `x?/feat` count as the dependency `x`).
+fn reached(package: &serde_json::Value, name: &str) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![name.to_string()];
+    while let Some(feature_name) = todo.pop() {
+        if !seen.insert(feature_name.clone()) {
+            continue;
+        }
+        for member in feature(package, &feature_name) {
+            let member = member.split('/').next().unwrap().trim_end_matches('?');
+            match member.strip_prefix("dep:") {
+                Some(dep) => {
+                    seen.insert(format!("dep:{dep}"));
+                }
+                None if package["features"][member].is_array() => todo.push(member.to_string()),
+                None => {
+                    seen.insert(format!("dep:{member}"));
+                }
+            }
+        }
+    }
+    seen
+}
+
+#[test]
+fn the_features_that_do_not_name_engine_items_do_not_bring_the_engine() {
+    let pkg = package();
+    // `ns` is the namespace layer, `test-support` and `conformance` are for tests and backend authors: a consumer of d1 and
+    // one of them must not get the engine (nor the native `zstd-sys`) back through them.
+    for name in ["ns", "test-support", "conformance"] {
+        let all = reached(&pkg, name);
+        for forbidden in ["engine", "s3", "http"] {
+            assert!(
+                !all.contains(forbidden),
+                "{name} reaches the feature {forbidden}"
+            );
+        }
+        for krate in ENGINE_ONLY {
+            assert!(
+                !all.contains(&format!("dep:{krate}")),
+                "{name} switches on the engine's dependency {krate}"
+            );
+        }
+    }
+    // The walk can see an implication: `conformance` is `ns`, and `s3` reaches `engine`.
+    assert!(reached(&pkg, "conformance").contains("ns"));
+    assert!(reached(&pkg, "s3").contains("engine"));
+
+    // The same, read from the dependency graph.
+    let Some(closure) = closure(&[
+        "--no-default-features",
+        "--features",
+        "ns,test-support,conformance",
+    ]) else {
+        return;
+    };
+    for name in ENGINE_ONLY.iter().chain(["zstd-sys", "zstd-safe"].iter()) {
+        assert!(
+            !closure.contains(*name),
+            "{name} is in the closure of d1 with ns, test-support and conformance"
+        );
+    }
+    assert!(closure.contains("cap-std"), "ns is in that closure");
 }
