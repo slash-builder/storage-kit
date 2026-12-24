@@ -11,7 +11,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [0.4.0](https://github.com/slash-builder/storage-kit/compare/v0.3.1...v0.4.0) - 2026-12-24
 
 Breaking in two places: for `default-features = false` users of the engine, and for users of `S3Backend` who relied on the
-HTTP client the SDK ships. `S3Backend`'s API and behaviour are unchanged.
+HTTP client the SDK ships. `S3Backend`'s API is unchanged, and a client built from `aws-config` behaves as before; a client
+built directly with `aws_sdk_s3::Config::builder()` and no `http_client(...)` now fails every request at runtime (see below).
 
 ### Changed (breaking)
 

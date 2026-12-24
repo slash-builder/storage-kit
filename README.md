@@ -180,6 +180,7 @@ slashbuilder-storage-kit = { version = "0.4", default-features = false, features
 - `s3` (default-on) — implies `engine`; pulls in `aws-sdk-s3` (its types, with no HTTP client) and `bytes` and
   compiles `backend::S3Backend`. `S3Backend::new` takes the `aws_sdk_s3::Client` you build, with the HTTP client
   and TLS stack you choose (`Config::builder().http_client(...)`); the crate links no `aws-config` and no `aws-lc`.
+  The client is also what protects the connection: see [Building the S3 client](#building-the-s3-client).
 - `http` (default-on) — implies `engine`; pulls in `reqwest` and compiles
   `backend::HttpBackend`.
 - `ns` (default-on) — the [namespace layer](#namespace-layer-ns), which adds
@@ -192,6 +193,36 @@ packages in the lockfile, none of them network or async crates (opt out with `de
 `LocalBackend` only) can build with `default-features = false, features = ["engine"]` to link
 neither cloud SDK. `LocalBackend` itself is part of `engine` — it has no
 cloud dependency. A consumer of `d1` alone uses `default-features = false` with no features.
+
+## Building the S3 client
+
+`S3Backend::new` takes an `aws_sdk_s3::Client` that you build, so the HTTP client, the TLS stack, the credentials and the
+endpoint are yours. This crate enables no HTTP client in `aws-sdk-s3` and does not use `aws-config`. The recommended way is
+`aws-config`, which loads the credential chain and gives the SDK its verifying HTTPS client; add both crates to your own
+`Cargo.toml` (`aws-config` with its default features):
+
+```rust,ignore
+// Not compiled here: aws-config is a dependency of your crate, not of this one.
+let sdk_config = aws_config::defaults(aws_config::BehaviorVersion::latest())
+    .load()
+    .await;
+let client = aws_sdk_s3::Client::new(&sdk_config);
+let backend = storage_kit::S3Backend::new(client, "my-bucket", "prefix", &target);
+```
+
+For an S3-compatible store with its own endpoint, build the client from `aws_sdk_s3::config::Builder::from(&sdk_config)` and set
+`endpoint_url("https://...")`.
+
+TLS is the client's job, not this crate's, and `S3Backend` accepts an `http://` endpoint if you give it one:
+
+- A **sealed** partition only ever sends D-1 blocks, which are ciphertext, and checks each block before any request, so the
+  contents stay confidential on any connection. The object keys, the sizes and the credentials your client signs with still
+  cross the connection, so use `https` for those too.
+- An **unsealed** partition (a service's plaintext partition) sends its bytes as they are: use an `https` endpoint and a client that verifies
+  certificates, which the `aws-config` default client does. A client built with a custom connector that skips verification, or
+  an `http://` endpoint, exposes the contents.
+- A client built directly with `aws_sdk_s3::Config::builder()` and no `http_client(...)` has no HTTP client at all: every request
+  fails with `StorageError::Backend`.
 
 ## Namespace layer (`ns`)
 
