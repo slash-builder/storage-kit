@@ -168,23 +168,28 @@ from and this crate owns no manifest type.
 
 ```toml
 [dependencies]
-slashbuilder-storage-kit = { version = "0.2", default-features = false, features = ["s3"] }
+slashbuilder-storage-kit = { version = "0.4", default-features = false, features = ["engine", "s3"] }
 ```
 
-- `s3` (default-on) — pulls in `aws-sdk-s3`/`aws-config`/`bytes` and
+- `engine` (default-on) — the content-addressing storage engine: partitions and
+  their records, packfiles, FastCDC chunking, fragment trees, Zstd, `LocalBackend`,
+  `PartitionStore` and `ReplicationTarget`, and the root items that name them (the list is in the
+  crate docs). Without it (`default-features = false`) the crate is the `d1` module and links none of
+  the engine's crates, `zstd-sys` among them.
+- `s3` (default-on) — implies `engine`; pulls in `aws-sdk-s3`/`aws-config`/`bytes` and
   compiles `backend::S3Backend`.
-- `http` (default-on) — pulls in `reqwest` and compiles
+- `http` (default-on) — implies `engine`; pulls in `reqwest` and compiles
   `backend::HttpBackend`.
 - `ns` (default-on) — the [namespace layer](#namespace-layer-ns), which adds
   `cap-std`, `cap-fs-ext` and `unicode-normalization` (plus `cap-primitives` on Windows).
 - `conformance` — exposes `ns::conformance`, the suite a backend author runs.
 
-`default = ["s3", "http", "ns"]`, so existing consumers see no change with no
+`default = ["engine", "s3", "http", "ns"]`, so existing consumers see no change with no
 action beyond the new `ns` module: 3 direct crates (`cap-std`, `cap-fs-ext`, `unicode-normalization`; 4 on Windows with `cap-primitives`) and about 11 added
 packages in the lockfile, none of them network or async crates (opt out with `default-features = false`). A local-only consumer (no cloud transport, `PartitionStore` /
-`LocalBackend` only) can build with `default-features = false` to link
-neither cloud SDK. `LocalBackend` itself is always compiled — it has no
-cloud dependency.
+`LocalBackend` only) can build with `default-features = false, features = ["engine"]` to link
+neither cloud SDK. `LocalBackend` itself is part of `engine` — it has no
+cloud dependency. A consumer of `d1` alone uses `default-features = false` with no features.
 
 ## Namespace layer (`ns`)
 
