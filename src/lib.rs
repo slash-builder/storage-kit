@@ -154,12 +154,34 @@
 //! This work's own `partition.json` schema is unaffected by the pack/idx
 //! entry layout — `format_version` here follows
 //! [`FORMAT_VERSION`] and nothing else about this record's shape changes.
+//!
+//! ## Cargo features
+//!
+//! * **`engine`** (default): the content-addressing storage engine. With `default-features = false` the crate is the `d1`
+//!   module (sealing, grants, the outbox, signed records, the secret store) and `FORMAT_VERSION` and `VERSION`, and none of
+//!   the engine's dependencies (no `zstd`, `zstd-sys`, `fastcdc`, `memmap2`, `tokio`, `serde`, `serde_json`, `time`,
+//!   `async-trait`). The feature switches on the modules `addressing`, `backend`, `error`, `fragment`, `partition` and
+//!   `store`, and the root items that name them: `Hash`, `PartitionId`, `AsyncImmutableStore`, `LocalBackend`, `Result`,
+//!   `StorageError`, `build_fragment_tree`, `read_fragment_tree`, `walk_hashes`, `ChunkingProfile`, `FragmentTree`,
+//!   `RootType`, `copy_partition_record`, `EncryptionMode`, `LocalBinding`, `PartitionKey`, `PartitionRecord`,
+//!   `PartitionSpec`, `ReplicationTarget`, `RetentionClass`, `Subject`, `SubjectKind`, `packfile`, `list_partitions`,
+//!   `ImmutableStore`, `MutableStore` and `PartitionStore`.
+//! * **`s3`**, **`http`** (default): the network backends of the engine; each implies `engine`.
+//! * **`ns`** (default): the namespace layer, independent of the engine. **`conformance`** (implies `ns`): its conformance
+//!   suite.
+//! * **`test-support`**: constructors for tests only (see [`d1`]); never a default.
 
+#[cfg(feature = "engine")]
 pub mod addressing;
+#[cfg(feature = "engine")]
 pub mod backend;
+#[cfg(feature = "engine")]
 pub mod error;
+#[cfg(feature = "engine")]
 pub mod fragment;
+#[cfg(feature = "engine")]
 pub mod partition;
+#[cfg(feature = "engine")]
 pub mod store;
 
 // The namespace layer (docs are on the module itself). Unsafe code is forbidden in this module and everything under it.
@@ -172,27 +194,50 @@ pub mod ns;
 #[forbid(unsafe_code)]
 pub mod d1;
 
+#[cfg(feature = "engine")]
 pub use addressing::{Hash, PartitionId};
 #[cfg(feature = "http")]
 pub use backend::HttpBackend;
 #[cfg(feature = "s3")]
 pub use backend::S3Backend;
+#[cfg(feature = "engine")]
 pub use backend::{AsyncImmutableStore, LocalBackend};
+#[cfg(feature = "engine")]
 pub use error::{Result, StorageError};
+#[cfg(feature = "engine")]
 pub use fragment::{
     build_fragment_tree, read_fragment_tree, walk_hashes, ChunkingProfile, FragmentTree, RootType,
 };
+#[cfg(feature = "engine")]
 pub use partition::{
     copy_partition_record, EncryptionMode, LocalBinding, PartitionKey, PartitionRecord,
     PartitionSpec, ReplicationTarget, RetentionClass, Subject, SubjectKind,
 };
+#[cfg(feature = "engine")]
 /// Re-exported so external inspectors (e.g. `tests/conformance.rs`, held to
 /// the root-re-exports-only rule above) can reach the on-disk format
 /// constants and the raw reader/writer without a `storage_kit::store::…`
 /// module path. Only the `*_LEN`/`*_MAGIC`/`FORMAT_VERSION` constants carry
 /// the freeze; see [`store::packfile`]'s module docs.
 pub use store::packfile;
+#[cfg(feature = "engine")]
 pub use store::{list_partitions, ImmutableStore, MutableStore, PartitionStore};
+
+/// Without the `engine` feature the storage engine is not part of the crate: its items are not there.
+///
+/// ```compile_fail,E0432
+/// use storage_kit::PartitionStore;
+/// ```
+///
+/// ```compile_fail,E0432
+/// use storage_kit::{Hash, PartitionId, StorageError};
+/// ```
+///
+/// ```compile_fail,E0433
+/// let _ = storage_kit::store::packfile::FORMAT_VERSION;
+/// ```
+#[cfg(not(feature = "engine"))]
+const _WITHOUT_THE_ENGINE: () = ();
 
 /// On-disk storage format version this crate implements. This is **not** the
 /// crate's SemVer version (see `Cargo.toml` and the table in `README.md`); the

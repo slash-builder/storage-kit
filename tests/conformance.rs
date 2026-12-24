@@ -16,6 +16,7 @@
 //! `storage_kit::store::…` module paths. If a future case cannot be
 //! written against the root re-exports alone, that is the signal that the
 //! frozen surface is incomplete — fix `lib.rs`, do not deepen the import.
+#![cfg(feature = "engine")]
 
 use spec_kit::conformance::{run_suite, Case};
 use std::fs::OpenOptions;

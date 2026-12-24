@@ -19,21 +19,22 @@ name = "storage_kit"
 path = "src/lib.rs"
 
 [dependencies]
-# The content-addressing, fragmentation and packfile engine. This crate does not depend on bitchain; bitchain depends on
-# this crate.
+# What `d1` (and the rest of the crate) always needs. This crate does not depend on bitchain; bitchain depends on this crate.
 blake3 = "1"
-fastcdc = "3"
-zstd = "0.14"
-memmap2 = "0.9"
 hex = "0.4"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-tokio = { version = "1", features = ["rt", "macros", "io-util", "fs", "sync"] }
-async-trait = "0.1"
 thiserror = "2.0"
+# The content-addressing, fragmentation and packfile engine: the `engine` feature (on by default) switches these on, so that a
+# consumer of `d1` alone (`default-features = false`) does not build them or the native `zstd-sys` under `zstd`.
+fastcdc = { version = "3", optional = true }
+zstd = { version = "0.14", optional = true }
+memmap2 = { version = "0.9", optional = true }
+serde = { version = "1.0", features = ["derive"], optional = true }
+serde_json = { version = "1.0", optional = true }
+tokio = { version = "1", features = ["rt", "macros", "io-util", "fs", "sync"], optional = true }
+async-trait = { version = "0.1", optional = true }
 # `partition.json`'s `created_at`: an RFC 3339 UTC timestamp (whole seconds), stored as a `String`, made with `time`
 # in place of `chrono`; only `std` (for `now_utc`) and `formatting` are enabled.
-time = { version = "0.3", default-features = false, features = ["std", "formatting"] }
+time = { version = "0.3", default-features = false, features = ["std", "formatting"], optional = true }
 
 # --- D-1 encrypted blocks + signed CAS mutable store (`storage_kit::d1`) ---
 # RUSTSEC-2026-0620 affects `curve25519-dalek` 1.1.0 through 5.0.0 on the AVX-512 backend and is fixed in 5.1.0 (the
@@ -90,11 +91,16 @@ unicode-normalization = { version = "0.1", optional = true }
 cap-primitives = { version = "3", optional = true }
 
 [features]
-default = ["s3", "http", "ns"]
-# S3 / S3-compatible (Wasabi, B2, R2, MinIO) transport backend.
-s3 = ["dep:aws-sdk-s3", "dep:aws-config", "dep:bytes"]
-# HTTP(S) transport backend (talks to a Refraction server or similar).
-http = ["dep:reqwest"]
+default = ["engine", "s3", "http", "ns"]
+# The content-addressing storage engine: partitions and their records, packfiles, FastCDC chunking, fragment trees, Zstd, the
+# local backend, `PartitionStore` and `ReplicationTarget`, and the root items that name them. `d1` does not use it: with
+# `default-features = false` a consumer gets `d1` (sealing, grants, the outbox, signed records, the secret store) and none of
+# the engine's dependencies (no `zstd-sys`). See CHANGELOG.md for the list of what the feature switches on.
+engine = ["dep:fastcdc", "dep:zstd", "dep:memmap2", "dep:serde", "dep:serde_json", "dep:tokio", "dep:async-trait", "dep:time"]
+# S3 / S3-compatible (Wasabi, B2, R2, MinIO) transport backend (a backend of the engine).
+s3 = ["engine", "dep:aws-sdk-s3", "dep:aws-config", "dep:bytes"]
+# HTTP(S) transport backend (talks to a Refraction server or similar; a backend of the engine).
+http = ["engine", "dep:reqwest"]
 # The namespace layer: one path-addressed tree over mounted backends (`HostDir`, `Memory`), with a polling watcher.
 # `--no-default-features --features ns` drops the cloud backends (`s3`, `http`: no aws, reqwest or hyper) but NOT the engine's local
 # dependencies (blake3, zstd, tokio, time, ...), which are still unconditional in this package. The `ns` code itself uses none of them
@@ -123,6 +129,8 @@ features = ["conformance"]
 tokio = { version = "1", features = ["full", "test-util"] }
 tempfile = "3"
 pretty_assertions = "1.4"
+# `tests/d1_test_support_gate.rs` reads `cargo metadata` JSON; the library needs `serde_json` only with the `engine` feature.
+serde_json = "1.0"
 # The conformance suite in tests/conformance.rs imports the frozen `conformance::{Case, run_suite}` harness from
 # `slashbuilder-spec-kit` on crates.io; the library is still imported as `spec_kit`.
 slashbuilder-spec-kit = "0.1"

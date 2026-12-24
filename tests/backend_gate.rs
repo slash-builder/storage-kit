@@ -2,6 +2,7 @@
 //! `ReplicationTarget`, which is refused for a plaintext partition that must be sealed; on a sealed partition `put` checks
 //! the block before any request is made, and a presigned PUT is refused. A `put` that passes the check reaches the
 //! transport and fails there (the endpoint is a closed local port), which tells a refused call from one that went through.
+#![cfg(feature = "engine")]
 
 use storage_kit::d1::PartitionTag;
 #[cfg(any(feature = "http", feature = "s3"))]
