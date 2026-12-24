@@ -47,7 +47,8 @@ impl S3Backend {
     /// unsealed partition use an `https` endpoint and a client that verifies certificates. A client with no HTTP client (a
     /// bare `aws_sdk_s3::Config::builder()`) fails every request with [`StorageError::Backend`].
     ///
-    /// The recommended way to build the client is `aws-config`, a dependency of your crate and not of this one:
+    /// The recommended way to build the client is `aws-config`, a dependency of your crate and not of this one (its default
+    /// HTTPS client brings in `aws-lc`; a consumer whose policy denies that supplies a `ring`-based `http_client(...)` instead):
     ///
     /// ```ignore
     /// let sdk_config = aws_config::defaults(aws_config::BehaviorVersion::latest()).load().await;

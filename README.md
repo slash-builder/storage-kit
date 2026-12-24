@@ -199,7 +199,9 @@ cloud dependency. A consumer of `d1` alone uses `default-features = false` with 
 `S3Backend::new` takes an `aws_sdk_s3::Client` that you build, so the HTTP client, the TLS stack, the credentials and the
 endpoint are yours. This crate enables no HTTP client in `aws-sdk-s3` and does not use `aws-config`. The recommended way is
 `aws-config`, which loads the credential chain and gives the SDK its verifying HTTPS client; add both crates to your own
-`Cargo.toml` (`aws-config` with its default features):
+`Cargo.toml`. Note that `aws-config`'s default HTTPS client brings in `aws-lc`, the stack this crate no longer links and the
+BenixOS dependency policy denies; a consumer bound by that policy builds the client with `http_client(...)` on a `ring`-based
+rustls connector instead:
 
 ```rust,ignore
 // Not compiled here: aws-config is a dependency of your crate, not of this one.
@@ -216,8 +218,8 @@ For an S3-compatible store with its own endpoint, build the client from `aws_sdk
 TLS is the client's job, not this crate's, and `S3Backend` accepts an `http://` endpoint if you give it one:
 
 - A **sealed** partition only ever sends D-1 blocks, which are ciphertext, and checks each block before any request, so the
-  contents stay confidential on any connection. The object keys, the sizes and the credentials your client signs with still
-  cross the connection, so use `https` for those too.
+  contents stay confidential on any connection. The object keys, the sizes, the access key id and any session token your client
+  signs with still cross the connection (the secret key does not), so use `https` for those too.
 - An **unsealed** partition (a service's plaintext partition) sends its bytes as they are: use an `https` endpoint and a client that verifies
   certificates, which the `aws-config` default client does. A client built with a custom connector that skips verification, or
   an `http://` endpoint, exposes the contents.
