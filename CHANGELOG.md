@@ -8,6 +8,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/slash-builder/storage-kit/compare/v0.3.1...v0.4.0) - 2026-12-24
+
+Breaking for `default-features = false` users of the engine; nothing changes with default features.
+
+### Changed (breaking)
+
+- The storage engine is the new cargo feature **`engine`**, on by default. With `default-features = false` the crate is now
+  the `d1` module plus `FORMAT_VERSION` and `VERSION`, and these are **no longer there**: the modules `addressing`,
+  `backend`, `error`, `fragment`, `partition` and `store`, and the root items `Hash`, `PartitionId`, `AsyncImmutableStore`,
+  `LocalBackend`, `Result`, `StorageError`, `build_fragment_tree`, `read_fragment_tree`, `walk_hashes`, `ChunkingProfile`,
+  `FragmentTree`, `RootType`, `copy_partition_record`, `EncryptionMode`, `LocalBinding`, `PartitionKey`, `PartitionRecord`,
+  `PartitionSpec`, `ReplicationTarget`, `RetentionClass`, `Subject`, `SubjectKind`, `packfile`, `list_partitions`,
+  `ImmutableStore`, `MutableStore` and `PartitionStore`. The features `s3` and `http` now imply `engine`.
+- To keep the 0.3 behaviour with `default-features = false`, add the feature:
+  `slashbuilder-storage-kit = { version = "0.4", default-features = false, features = ["engine"] }`. Default-feature users
+  change nothing.
+
+### Added
+
+- A consumer of `d1` alone (`default-features = false`) no longer builds `zstd`, `zstd-sys` (a native crate), `fastcdc`,
+  `memmap2`, `tokio`, `async-trait`, `serde`, `serde_json` or `time`: 50 crates in the dependency closure instead of 74.
+
 ## [0.3.1](https://github.com/slash-builder/storage-kit/compare/v0.3.0...v0.3.1) - 2026-12-23
 
 Additive: no existing item changes.
@@ -21,11 +43,6 @@ Additive: no existing item changes.
   (`persisted_facts`), checking every fact as live ingestion does and refusing a set over `MAX_PERSISTED_RECORDS`,
   `MAX_PERSISTED_BLOCK_BYTES` or `MAX_PERSISTED_STEWARD_FACTS`.
 - *(d1)* `storage_kit::d1::ed25519` re-exports `SigningKey`, `VerifyingKey`, `Signature`, `Signer` and `Verifier`.
-
-### Planned
-
-- A cargo feature for the storage engine (packfiles, fragmentation and the backends), on by default, so that a consumer of
-  `d1` alone can drop its dependencies. It changes what `default-features = false` selects, so it comes with 0.4.
 
 ## [0.3.0](https://github.com/slash-builder/storage-kit/compare/v0.2.1...v0.3.0) - 2026-12-23
 
